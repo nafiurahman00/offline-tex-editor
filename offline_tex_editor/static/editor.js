@@ -149,11 +149,16 @@ export function renameDoc(from, to) {
   renderTabs();
 }
 // After a delete: close the documents without asking (the file is in the trash).
-export function dropDoc(path) {
-  for (const p of [...docs.keys()]) if (p === path || p.startsWith(path + '/')) { docs.delete(p); tabs = tabs.filter(t => t !== p); }
+export function dropDoc(path, { preserveDirty = false } = {}) {
+  const retained = [];
+  for (const p of [...docs.keys()]) if (p === path || p.startsWith(path + '/')) {
+    if (preserveDirty && isDirty(p)) { retained.push(p); continue; }
+    docs.delete(p); tabs = tabs.filter(t => t !== p);
+  }
   saveTabs();
-  if (state.current === path || state.current?.startsWith(path + '/')) { state.current = null; openFile(tabs[0] || app.project.main); }
+  if (!docs.has(state.current) && (state.current === path || state.current?.startsWith(path + '/'))) { state.current = null; openFile(tabs[0] || app.project.main); }
   else renderTabs();
+  return retained;
 }
 
 // ---------- saving ----------
