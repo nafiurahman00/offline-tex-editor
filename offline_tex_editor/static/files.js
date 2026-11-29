@@ -322,6 +322,7 @@ app.cm.on('drop', (cm, e) => {
 
 // ---------- previews ----------
 export async function preview(path) {
+  app.showEditor();
   const body = $('previewBody');
   body.replaceChildren(el('div', { className: 'muted' }, 'Loading…'));
   $('previewTitle').textContent = path; $('preview').hidden = false;

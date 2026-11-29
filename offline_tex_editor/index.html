@@ -151,48 +151,63 @@
     </div>
   </aside>
   <div id="sideSplit" role="separator" tabindex="0" aria-label="Sidebar" aria-controls="side" aria-orientation="vertical"></div>
-  <section id="editorWrap">
-    <div id="tabs" role="tablist" aria-label="Open files"></div>
-    <div id="findBar" role="search" aria-label="Find and replace in this file" hidden>
-      <div class="fb-row">
-        <button id="fbToggle" class="link" title="Show replace (Ctrl+H, Cmd+Option+F on a Mac)" aria-expanded="false">▸</button>
-        <input id="fbFind" placeholder="Find in this file" aria-label="Find" autocomplete="off" spellcheck="false">
-        <label class="fb-opt" title="Match case"><input type="checkbox" id="fbCase"> Aa</label>
-        <label class="fb-opt" title="Whole words"><input type="checkbox" id="fbWord"> Word</label>
-        <label class="fb-opt" title="Regular expression; $1 in the replacement inserts a group"><input type="checkbox" id="fbRegex"> .*</label>
-        <span id="fbCount" aria-live="polite"></span>
-        <button id="fbPrev" title="Previous match (Shift+Enter)">↑</button><button id="fbNext" title="Next match (Enter)">↓</button>
-        <button id="fbAll" title="Search all files for this">All files</button>
-        <button id="fbClose" class="link" title="Close (Esc)">×</button>
-      </div>
-      <div class="fb-row" id="fbReplaceRow" hidden>
-        <span class="fb-indent"></span>
-        <input id="fbReplace" placeholder="Replace with" aria-label="Replace with" autocomplete="off" spellcheck="false">
-        <button id="fbReplaceOne" title="Replace this match and go to the next (Enter)">Replace</button>
-        <button id="fbReplaceAll" title="Replace every match in this file (Ctrl/Cmd+Enter)">Replace all</button>
+  <section id="workspace" aria-label="Document workspace">
+    <div id="viewBar">
+      <label for="viewMode">View</label>
+      <select id="viewMode">
+        <option value="split">Split view</option>
+        <option value="separate">Separate view</option>
+      </select>
+      <div id="viewTabs" role="tablist" aria-label="Document view" hidden>
+        <button id="editorViewTab" type="button" role="tab" aria-controls="editorWrap" aria-selected="true">Editor</button>
+        <button id="pdfViewTab" type="button" role="tab" aria-controls="pdfPane" aria-selected="false" tabindex="-1">PDF</button>
       </div>
     </div>
-    <div id="banner"><span id="bannerText"></span><span class="spacer"></span>
-      <button id="bannerA"></button><button id="bannerB"></button><button id="bannerC" hidden></button></div>
-    <textarea id="ed"></textarea>
-    <div id="diffView" hidden>
-      <div id="diffHead"><b id="diffTitle"></b><span class="spacer"></span>
-        <button id="diffOpen">Open file</button><button id="diffClose" title="Esc">Close</button></div>
-      <pre id="diffBody"></pre>
+    <div id="workPanes">
+      <section id="editorWrap" aria-label="Editor">
+        <div id="tabs" role="tablist" aria-label="Open files"></div>
+        <div id="findBar" role="search" aria-label="Find and replace in this file" hidden>
+          <div class="fb-row">
+            <button id="fbToggle" class="link" title="Show replace (Ctrl+H, Cmd+Option+F on a Mac)" aria-expanded="false">▸</button>
+            <input id="fbFind" placeholder="Find in this file" aria-label="Find" autocomplete="off" spellcheck="false">
+            <label class="fb-opt" title="Match case"><input type="checkbox" id="fbCase"> Aa</label>
+            <label class="fb-opt" title="Whole words"><input type="checkbox" id="fbWord"> Word</label>
+            <label class="fb-opt" title="Regular expression; $1 in the replacement inserts a group"><input type="checkbox" id="fbRegex"> .*</label>
+            <span id="fbCount" aria-live="polite"></span>
+            <button id="fbPrev" title="Previous match (Shift+Enter)">↑</button><button id="fbNext" title="Next match (Enter)">↓</button>
+            <button id="fbAll" title="Search all files for this">All files</button>
+            <button id="fbClose" class="link" title="Close (Esc)">×</button>
+          </div>
+          <div class="fb-row" id="fbReplaceRow" hidden>
+            <span class="fb-indent"></span>
+            <input id="fbReplace" placeholder="Replace with" aria-label="Replace with" autocomplete="off" spellcheck="false">
+            <button id="fbReplaceOne" title="Replace this match and go to the next (Enter)">Replace</button>
+            <button id="fbReplaceAll" title="Replace every match in this file (Ctrl/Cmd+Enter)">Replace all</button>
+          </div>
+        </div>
+        <div id="banner"><span id="bannerText"></span><span class="spacer"></span>
+          <button id="bannerA"></button><button id="bannerB"></button><button id="bannerC" hidden></button></div>
+        <textarea id="ed"></textarea>
+        <div id="diffView" hidden>
+          <div id="diffHead"><b id="diffTitle"></b><span class="spacer"></span>
+            <button id="diffOpen">Open file</button><button id="diffClose" title="Esc">Close</button></div>
+          <pre id="diffBody"></pre>
+        </div>
+        <div id="preview" hidden>
+          <div id="previewHead"><b id="previewTitle"></b><span class="spacer"></span><button id="previewClose" title="Esc">Close</button></div>
+          <div id="previewBody"></div>
+        </div>
+      </section>
+      <div id="split"></div>
+      <section id="pdfPane" aria-label="PDF">
+        <div id="pdfFind" hidden role="search">
+          <input id="findInput" type="text" placeholder="Find in PDF" autocomplete="off" spellcheck="false" aria-label="Find in PDF">
+          <span id="findCount" aria-live="polite"></span>
+          <button id="findPrev" title="Previous match (Shift+Enter)">↑</button><button id="findNext" title="Next match (Enter)">↓</button><button id="findClose" title="Close (Esc)">×</button>
+        </div>
+        <div id="pdfWrap" title="Double-click to jump to the source"><div id="pdf"><div id="pdfEmpty">No PDF yet.</div></div></div>
+      </section>
     </div>
-    <div id="preview" hidden>
-      <div id="previewHead"><b id="previewTitle"></b><span class="spacer"></span><button id="previewClose" title="Esc">Close</button></div>
-      <div id="previewBody"></div>
-    </div>
-  </section>
-  <div id="split"></div>
-  <section id="pdfPane">
-    <div id="pdfFind" hidden role="search">
-      <input id="findInput" type="text" placeholder="Find in PDF" autocomplete="off" spellcheck="false" aria-label="Find in PDF">
-      <span id="findCount" aria-live="polite"></span>
-      <button id="findPrev" title="Previous match (Shift+Enter)">↑</button><button id="findNext" title="Next match (Enter)">↓</button><button id="findClose" title="Close (Esc)">×</button>
-    </div>
-    <div id="pdfWrap" title="Double-click to jump to the source"><div id="pdf"><div id="pdfEmpty">No PDF yet.</div></div></div>
   </section>
 </main>
 <footer>

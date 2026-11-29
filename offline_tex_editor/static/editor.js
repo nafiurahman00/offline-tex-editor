@@ -101,6 +101,7 @@ async function loadDoc(path) {
 export async function openFile(path, line, opts = {}) {
   if (!docs.has(path)) { if (!(await loadDoc(path))) return false; }
   else checkExternalChange(path);
+  if (opts.reveal !== false) app.showEditor?.();
   app.closePreview?.();
   if (state.current !== path) { cm.swapDoc(docs.get(path).doc); state.current = path; store.set(pkey('lastFile'), path); }
   if (!tabs.includes(path)) { tabs.push(path); saveTabs(); }
@@ -114,7 +115,7 @@ export async function openFile(path, line, opts = {}) {
     if (opts.flash) { const h = cm.addLineClass(l, 'background', 'line-hit'); setTimeout(() => cm.removeLineClass(h, 'background', 'line-hit'), 1600); }
   }
   app.onFileOpened?.(path);
-  cm.focus();
+  if (!$('editorWrap').hidden) cm.focus();
   return true;
 }
 
@@ -137,7 +138,7 @@ export function closeTab(path, force = false) {
 export async function restoreTabs(main) {
   tabs = store.get(pkey('tabs'), []).filter(p => app.project.files.includes(p));
   const last = store.get(pkey('lastFile'), null);
-  await openFile(app.project.files.includes(last) ? last : main);
+  await openFile(app.project.files.includes(last) ? last : main, null, { reveal: false });
 }
 
 // After a rename or move on disk: keep open documents and tabs (also those inside a renamed folder).
@@ -211,6 +212,7 @@ export async function checkExternalChange(path = state.current) {
 
 // ---------- banner ----------
 export function showBanner(text, a, fa, b, fb, c, fc) {
+  app.showEditor?.();
   $('bannerText').textContent = text;
   [['bannerA', a, fa], ['bannerB', b, fb], ['bannerC', c, fc]].forEach(([id, label, fn]) => {
     $(id).hidden = !label; $(id).textContent = label || ''; $(id).onclick = fn || null;

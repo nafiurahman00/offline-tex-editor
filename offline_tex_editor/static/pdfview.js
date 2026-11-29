@@ -15,6 +15,7 @@ let zoom = store.get('zoom', 1.0);
 // The PDF on screen: pages, their elements and scales, and per page the draw promise, the indexed text and the
 // text layer's spans. A recompile builds a new view, so work for an old one checks `v === view` and stops.
 let view = null;
+let loading = null, renderedWidth = 0;
 function newView(doc, pages, els, scales) {
   const v = { doc, pages, els, scales, drawn: new Map(), text: new Map(), textReady: [], textDivs: [], painted: [] };
   v.draw = i => { if (!v.drawn.has(i)) v.drawn.set(i, drawPage(v, i).catch(() => {})); return v.drawn.get(i); };
@@ -43,8 +44,18 @@ function pageText(v, i) {
   return v.text.get(i);
 }
 
-export async function loadPdf() {
-  if (pdf.rendering) return;
+export function loadPdf() {
+  const width = $('pdfWrap').clientWidth, renderZoom = zoom;
+  if ($('pdfPane').hidden || width <= 28) return Promise.resolve();
+  if (loading) return loading;
+  loading = renderPdf(width, renderZoom).finally(() => {
+    loading = null; pdf.rendering = false;
+    if (!$('pdfPane').hidden && (width !== $('pdfWrap').clientWidth || renderZoom !== zoom)) refitPdf();
+  });
+  return loading;
+}
+
+async function renderPdf(width, renderZoom) {
   pdf.rendering = true;
   const wrap = $('pdfWrap'), keepTop = wrap.scrollTop / Math.max(1, wrap.scrollHeight);
   try {
@@ -53,12 +64,12 @@ export async function loadPdf() {
     const data = await res.arrayBuffer();
     const doc = await pdfjsLib.getDocument({ data, ...OPEN }).promise;
     const box = $('pdf'), frag = document.createDocumentFragment(), els = [], scales = [], pages = [];
-    const avail = wrap.clientWidth - 28;
+    const avail = width - 28;
     // 1) lay out every page (cheap), 2) draw the pages near the old scroll position before swapping,
     // 3) swap, 4) draw the rest in the background.
     for (let i = 1; i <= doc.numPages; i++) {
       const page = await doc.getPage(i), base = page.getViewport({ scale: 1 });
-      const scale = (avail / base.width) * zoom, vp = page.getViewport({ scale });
+      const scale = (avail / base.width) * renderZoom, vp = page.getViewport({ scale });
       const div = el('div', { className: 'page', dataset: { page: i } });
       div.style.width = vp.width + 'px'; div.style.height = vp.height + 'px';
       frag.appendChild(div); els.push(div); scales.push(scale); pages.push(page);
@@ -71,6 +82,7 @@ export async function loadPdf() {
     for (const i of near) await v.draw(i);
     const old = view;
     box.replaceChildren(frag); view = v;
+    renderedWidth = width;
     wrap.scrollTop = keepTop * wrap.scrollHeight;
     $('pageCount').textContent = doc.numPages; updatePageNum();
     const s = await api('/api/status'); pdf.mtime = s.pdf_mtime; pdf.failures = 0;
@@ -105,12 +117,19 @@ export async function renderPdfPage(url) {
   } finally { setTimeout(() => doc.destroy(), 0); }
 }
 
-$('zoomIn').onclick = () => { zoom = Math.min(4, zoom * 1.15); store.set('zoom', zoom); loadPdf(); };
-$('zoomOut').onclick = () => { zoom = Math.max(0.3, zoom / 1.15); store.set('zoom', zoom); loadPdf(); };
+$('zoomIn').onclick = () => { app.showPdf(); zoom = Math.min(4, zoom * 1.15); store.set('zoom', zoom); loadPdf(); };
+$('zoomOut').onclick = () => { app.showPdf(); zoom = Math.max(0.3, zoom / 1.15); store.set('zoom', zoom); loadPdf(); };
 const refitPdf = debounce(() => {
   if (pdf.rendering) refitPdf(); else loadPdf();
 }, 300);
 window.addEventListener('resize', refitPdf);
+new ResizeObserver(refitPdf).observe($('pdfWrap'));
+
+async function ensurePdf() {
+  if (!view || pdf.rendering || renderedWidth !== $('pdfWrap').clientWidth) await loadPdf();
+  // A tab/size change may have happened during an earlier render.
+  if (view && renderedWidth !== $('pdfWrap').clientWidth) await loadPdf();
+}
 
 // ---------- page number ----------
 const pageEls = () => view ? view.els : [];
@@ -123,9 +142,12 @@ function updatePageNum() {
   $('pageNum').value = cur;
 }
 let pageT; $('pdfWrap').addEventListener('scroll', () => { if (!pageT) pageT = requestAnimationFrame(() => { pageT = 0; updatePageNum(); }); });
-$('pageNum').addEventListener('keydown', ev => {
+$('pageNum').addEventListener('keydown', async ev => {
   if (ev.key === 'Enter') {
-    const n = parseInt($('pageNum').value, 10), els = pageEls();
+    const requestedPage = parseInt($('pageNum').value, 10);
+    app.showPdf();
+    await ensurePdf();
+    const n = requestedPage, els = pageEls();
     if (n >= 1 && n <= els.length) $('pdfWrap').scrollTop = els[n - 1].offsetTop - 12;
     $('pageNum').blur();
   } else if (ev.key === 'Escape') $('pageNum').blur();
@@ -143,7 +165,10 @@ $('pdf').addEventListener('dblclick', async ev => {
   if (r.ok && r.path) app.openFile(r.path, r.line, { flash: true }); else setStatus(r.error || 'no source for that spot', 'err');
 });
 export async function syncToPdf() {
-  if (!state.current || !view) return;
+  if (!state.current) return;
+  app.showPdf();
+  await ensurePdf();
+  if (!view) return setStatus('no PDF location (compile first?)', 'err');
   const line = app.cm.getCursor().line + 1;
   const r = await api(`/api/synctex/view?path=${encodeURIComponent(state.current)}&line=${line}`);
   if (!r.ok) return setStatus(r.error || 'no PDF location (compile first?)', 'err');
@@ -284,9 +309,11 @@ async function gotoMatch(n) {
   if (r.top < w.top + 50 || r.bottom > w.bottom - 20) wrap.scrollTop += r.top - w.top - wrap.clientHeight / 3;
   if (r.left < w.left || r.right > w.right) wrap.scrollLeft += r.left - w.left - wrap.clientWidth / 3;
 }
-export function openFind() {
+export async function openFind() {
+  app.showPdf();
   $('pdfFind').hidden = false; $('findInput').focus(); $('findInput').select();
-  if ($('findInput').value.trim() && !find.query) runFind(true);
+  await ensurePdf();
+  if (!$('pdfPane').hidden && $('findInput').value.trim()) runFind(true);
 }
 function closeFind() {
   $('pdfFind').hidden = true; find.run++;
@@ -309,4 +336,4 @@ $('findPrev').onclick = () => gotoMatch(find.cur - 1);
 $('findClose').onclick = closeFind;
 $('findBtn').onclick = openFind;
 
-Object.assign(app, { loadPdf, resetPdf, renderPdfPage, syncToPdf, openFind });
+Object.assign(app, { loadPdf, resetPdf, renderPdfPage, syncToPdf, openFind, refitPdf });

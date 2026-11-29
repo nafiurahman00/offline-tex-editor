@@ -59,7 +59,17 @@ button.icon:hover { color: var(--ink); background: var(--bg); border-color: tran
 button.icon .ic { width: 17px; height: 17px; }
 #side :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-main { display: grid; grid-template-columns: var(--side-width, 264px) 6px var(--editor-fr, 1fr) 6px var(--pdf-fr, 1fr); min-height: 0; }
+main { display: grid; grid-template-columns: var(--side-width, 264px) 6px minmax(0, 1fr); min-height: 0; }
+#workspace { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#viewBar { display: flex; align-items: center; gap: 8px; padding: 5px 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
+#viewBar label { color: var(--muted); }
+#viewMode { padding: 3px 8px; }
+#viewTabs { display: flex; gap: 4px; margin-left: auto; }
+#viewTabs button { padding: 3px 16px; }
+#viewTabs [aria-selected="true"] { background: var(--sel); color: var(--accent); border-color: var(--accent); }
+#viewTabs :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#workPanes { flex: 1; display: grid; grid-template-columns: minmax(0, var(--editor-fr, 1fr)) 6px minmax(0, var(--pdf-fr, 1fr)); min-width: 0; min-height: 0; }
+#workspace[data-view="separate"] #workPanes { grid-template-columns: minmax(0, 1fr); }
 #side { background: var(--panel); display: flex; min-height: 0; min-width: 0; }
 #sideSplit, #split { cursor: col-resize; touch-action: none; background: var(--line); }
 /* the rail of panel icons, a step below the panel */
@@ -335,7 +345,9 @@ footer .bar b.e { color: var(--err); } footer .bar b.w { color: var(--warn); }
 #log pre { margin: 0; padding: 8px 10px; font-size: 11.5px; color: var(--muted); white-space: pre-wrap; }
 
 @media (max-width: 900px) {
-  main { grid-template-columns: minmax(0, 1fr); grid-template-rows: 200px 1fr 1fr; }
+  main { grid-template-columns: minmax(0, 1fr); grid-template-rows: 200px minmax(0, 1fr); }
+  #workPanes { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  #workspace[data-view="separate"] #workPanes { grid-template-rows: minmax(0, 1fr); }
   #side { border-bottom: 1px solid var(--line); }
   #sideSplit, #split { display: none; }
 }

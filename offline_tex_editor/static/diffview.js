@@ -5,6 +5,7 @@ import { $, el, app, api } from './util.js';
 let diffPath = null, showingChanges = false;
 
 function open(title, canOpen) {
+  app.showEditor();
   $('diffTitle').textContent = title; $('diffOpen').hidden = !canOpen;
   $('diffView').hidden = false; $('diffBody').scrollTop = 0;
 }

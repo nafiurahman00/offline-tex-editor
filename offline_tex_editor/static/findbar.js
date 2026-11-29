@@ -114,6 +114,7 @@ const barKeys = { Esc: () => closeFindBar() };
 
 // Open the bar (with the replace row when withReplace), starting from the selected text, if any.
 export function openFindBar(withReplace = false) {
+  app.showEditor();
   const wasOpen = isOpen();
   $('findBar').hidden = false;
   if (withReplace) showReplace(true);

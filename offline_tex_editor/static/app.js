@@ -7,6 +7,7 @@ import './files.js';
 import './diffview.js';
 import './compile.js';
 import './pdfview.js';
+import './viewmode.js';
 import './panels.js';
 import './git.js';
 import './webdav.js';
@@ -56,7 +57,7 @@ document.addEventListener('keydown', e => {
   if (mod && e.shiftKey && key === 'f') { e.preventDefault(); app.showSearch(); return; }
   // Ctrl/Cmd+F outside the editor (and its search box) searches the PDF.
   if (mod && !e.shiftKey && !e.altKey && key === 'f' && $('diffView').hidden && $('preview').hidden &&
-      !app.cm.getWrapperElement().contains(e.target)) { e.preventDefault(); app.openFind(); return; }
+      ($('editorWrap').hidden || !app.cm.getWrapperElement().contains(e.target))) { e.preventDefault(); app.openFind(); return; }
   if (e.key === 'Escape') {
     if (!$('tools').hidden) app.closeTools();
     else if (!$('preview').hidden) app.closePreview();

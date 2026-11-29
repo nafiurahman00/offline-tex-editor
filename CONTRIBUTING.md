@@ -45,6 +45,10 @@ downloads, and deletion against a disposable project. With Playwright installed,
 `node tests/selection.browser.cjs`. Set `CHROMIUM_PATH` for an existing Chromium executable or
 `SELECTION_TEST_PORT` to change its local test port (8987 by default).
 
+`node tests/viewmode.browser.cjs` checks Split/Separate views, preserved edits and scroll positions,
+PDF search, and both SyncTeX directions using a temporary project and a real PDF. It also requires
+`pdflatex` and `synctex`; set `VIEW_TEST_PORT` to change its test port (8989 by default).
+
 The Python tests start the real server on a free port against temporary projects; `tests/test_webdav.py` also runs
 a small WebDAV server of its own. Tests that need `git`, `latexmk`/`synctex`, `xelatex`, `biber` or `texcount` are
 skipped when those are missing; CI installs them all.

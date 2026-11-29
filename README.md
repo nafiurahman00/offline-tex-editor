@@ -117,6 +117,8 @@ TeX installation, so reports are welcome.
 - "Changes": a word-level diff of the sources between the last two compiles that changed something
 
 **The PDF**
+- [Split and Separate views](#view-options): keep the editor and PDF side by side, or switch between
+  Editor and PDF tabs without losing unsaved edits or scroll positions
 - Preview that keeps its scroll position across recompiles; zoom and page navigation
 - Find in the PDF (Ctrl/Cmd+F when the editor is not focused): finds words split by ligatures, line breaks and
   hyphenation. PDF text can be selected and copied
@@ -290,6 +292,18 @@ two, and keeps the server's version of any file that differs as a "(server copy)
   lines, save, and sync again. A file that cannot be merged (or any file, without git) is listed under "Resolve
   first" with its "(server copy)": keep what you need in your file, delete the copy, and sync again.
 - **Sync often**, at least before and after a working session: the sooner changes travel, the fewer conflicts.
+
+## View options
+
+Use the **View** selector above the document to choose:
+
+- **Split view** (the default): the editor and PDF appear side by side. Drag the divider to adjust their widths.
+- **Separate view**: the **Editor** and **PDF** tabs each use the full document area. Click a tab to switch;
+  with a tab focused, use Left/Right or Home/End to change tabs from the keyboard.
+
+Switching views keeps unsaved edits, the source cursor, and scroll positions. Your browser remembers the view
+mode and the selected tab. **Sync → PDF**, PDF search, zoom, and page navigation reveal the PDF tab;
+opening a source file, double-clicking the PDF, or showing an edit conflict reveals the Editor tab.
 
 ## Keyboard shortcuts
 
