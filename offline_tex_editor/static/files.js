@@ -8,6 +8,7 @@ import { figureFolder, pastedName, texSafeName, includeGraphics } from './paths.
 const IMAGE = /\.(png|jpe?g|gif|svg|webp|bmp)$/i;
 const fileIcon = p => icon(IMAGE.test(p) ? 'image' : /\.bib$/i.test(p) ? 'bib' : /\.(tex|ltx|sty|cls)$/i.test(p) ? 'tex' : 'file');
 let selected = new Set(), anchor = null;   // selected files and folders; anchor: where a Shift+click range starts
+let selectionCurrent = null, deleteConfirmation = null;
 // The folder that Add files, New file and New folder work in (see folders.js): set by a plain click on a row, never
 // by Ctrl/Shift+click, so selecting several does not move it. It follows renames and is forgotten when what was
 // clicked is gone.
@@ -71,6 +72,7 @@ export function renderFiles() {
   box.replaceChildren(...rows);
   $('selBar').hidden = selected.size < 2;
   $('selCount').textContent = `${selected.size} selected`;
+  if ($('selDelete').dataset.armed && deleteConfirmation !== deleteContext()) resetDeleteConfirmation();
 }
 // a click below the rows makes the project folder the current folder again
 $('files').addEventListener('click', e => { if (e.target === $('files')) { clicked = { path: '', dir: true }; renderFiles(); } });
@@ -111,13 +113,15 @@ function pick(e, path, open) {
     // The first Ctrl+click adds to the row clicked last (an image, a folder or the open file). If that was a file and
     // another one has been opened since (from a tab, say), it adds to the open file, which the list shows instead.
     const last = selected.size === 1 ? [...selected][0] : null;
-    if (selected.size < 2 && !(last && shown().includes(last) && (last === state.current || !project.files.includes(last))))
+    if (selected.size < 2 && state.current !== selectionCurrent && (!last || project.files.includes(last)))
       selected = new Set(state.current && shown().includes(state.current) ? [state.current] : []);
+    selectionCurrent = state.current;
     selected.has(path) ? selected.delete(path) : selected.add(path);
     anchor = path;
   } else if (e.shiftKey) {
     selected = new Set(rangeBetween(shown(), anchor ?? state.current, path));
   } else {
+    selectionCurrent = state.current;
     clicked = { path, dir: project.dirs.includes(path) };   // the current folder follows plain clicks only
     if (!(selected.size > 1 && clicked.dir)) { selected = new Set([path]); anchor = path; }
     renderFiles();
@@ -129,29 +133,57 @@ const folderName = () => project.root.split(/[\\/]/).filter(Boolean).pop() || 'p
 // Like Download sources in ⚙: open files are saved first, so the .zip has what is on screen, and a refusal is reported
 // instead of being saved as the .zip.
 $('selDownload').onclick = async () => {
+  const paths = topmost([...selected]), count = selected.size;
   if (!(await app.saveAll())) return setStatus('not downloaded: an open file could not be saved', 'err');
-  const r = await fetch('/api/export?paths=' + encodeURIComponent(JSON.stringify(topmost([...selected]))));
-  if (!r.ok) return setStatus(`not downloaded: ${(await r.json().catch(() => ({}))).error || r.status}`, 'err');
-  const url = URL.createObjectURL(await r.blob());
-  el('a', { href: url, download: `${folderName()}-files.zip` }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
-  setStatus(`downloaded ${selected.size} selected (saved files)`, 'ok');
+  try {
+    const r = await fetch('/api/export?paths=' + encodeURIComponent(JSON.stringify(paths)));
+    if (!r.ok) return setStatus(`not downloaded: ${(await r.json().catch(() => ({}))).error || r.status}`, 'err');
+    const url = URL.createObjectURL(await r.blob());
+    el('a', { href: url, download: `${folderName()}-files.zip` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    setStatus(`downloaded ${count} selected (saved files)`, 'ok');
+  } catch {
+    setStatus('not downloaded: the editor server is not reachable', 'err');
+  }
 };
 // open files with unsaved changes (the tabs list the open files)
 const unsavedPaths = () => [...document.querySelectorAll('#tabs .tab')].map(t => t.dataset.path).filter(p => app.isDirty(p));
+const deleteContext = () => JSON.stringify([[...selected].sort(), project.main, unsavedPaths().sort()]);
+function resetDeleteConfirmation() {
+  const button = $('selDelete');
+  delete button.dataset.armed;
+  button.textContent = button.dataset.label || 'Delete';
+  button.classList.remove('danger');
+  deleteConfirmation = null;
+}
 $('selDelete').onclick = () => {
+  if ($('selDelete').disabled) return;
+  const context = deleteContext();
+  if ($('selDelete').dataset.armed && deleteConfirmation !== context) resetDeleteConfirmation();
+  deleteConfirmation = context;
   const n = selected.size, plan = forDeleting([...selected], project.main, unsavedPaths());
   const held = plan.skip.length ? ` (skips ${plan.skip.length} unsaved)` : '';
   confirmClick($('selDelete'), `Delete ${n}?${held}`, async () => {
     const { remove, keep, skip } = forDeleting([...selected], project.main, unsavedPaths());   // as they are now
-    const deleted = [], failed = [];
-    for (const path of remove) {   // a folder takes the files in it along; one failing does not stop the others
-      const r = await post('/api/fs/delete', { path });
-      if (r.ok) { deleted.push(path); app.dropDoc(path); } else failed.push({ path, error: r.error || r.status });
+    const deleted = [], failed = [], retained = [];
+    $('selDelete').disabled = true;
+    try {
+      for (const path of remove) {   // recheck edits made while earlier requests were in flight
+        const current = forDeleting([path], project.main, unsavedPaths());
+        if (current.keep.length) { keep.push(path); continue; }
+        if (current.skip.length) { skip.push(path); continue; }
+        const r = await post('/api/fs/delete', { path });
+        if (r.ok) {
+          deleted.push(path);
+          retained.push(...app.dropDoc(path, { preserveDirty: true }));
+        } else failed.push({ path, error: r.error || r.status });
+      }
+      selected = new Set(); anchor = null;
+      await loadFiles(); app.filesChanged?.();
+      setStatus(deletionReport({ deleted, keep, skip, failed, retained }, project.main), keep.length || skip.length || failed.length || retained.length ? 'err' : 'ok');
+    } finally {
+      $('selDelete').disabled = false;
     }
-    selected = new Set(); anchor = null;
-    await loadFiles(); app.filesChanged?.();
-    setStatus(deletionReport({ deleted, keep, skip, failed }, project.main), keep.length || skip.length || failed.length ? 'err' : 'ok');
   });
 };
 $('selClear').onclick = () => { selected = new Set(); anchor = null; renderFiles(); };

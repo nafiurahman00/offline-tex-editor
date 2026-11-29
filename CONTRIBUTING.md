@@ -40,6 +40,11 @@ python3 -m unittest discover -s tests -v
 node --test tests/*.test.mjs
 ```
 
+The optional `tests/selection.browser.cjs` test uses Playwright and Chromium to check multi-file selection,
+downloads, and deletion against a disposable project. With Playwright installed, run
+`node tests/selection.browser.cjs`. Set `CHROMIUM_PATH` for an existing Chromium executable or
+`SELECTION_TEST_PORT` to change its local test port (8987 by default).
+
 The Python tests start the real server on a free port against temporary projects; `tests/test_webdav.py` also runs
 a small WebDAV server of its own. Tests that need `git`, `latexmk`/`synctex`, `xelatex`, `biber` or `texcount` are
 skipped when those are missing; CI installs them all.

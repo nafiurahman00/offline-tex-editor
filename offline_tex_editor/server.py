@@ -578,7 +578,13 @@ def export_zip(paths=None):
     main document, named after it, which is where arXiv for one looks for it. A .bbl of the project's own is kept.
     With `paths` (files and folders, relative to ROOT), only those files and the files in those folders, for
     downloading the files selected in the file list."""
-    picked = None if paths is None else [rel_of(safe(rel)) for rel in paths]
+    picked = None
+    if paths is not None:
+        picked = []
+        for rel in paths:
+            safe(rel)  # validate resolved destinations, including symlink targets
+            # Match the selected row's name rather than a symlink's target name.
+            picked.append(rel_of(Path(os.path.abspath(ROOT / rel))))
     buf, names = io.BytesIO(), set()
     with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
         for p, rel in project.walk(ROOT):
@@ -894,7 +900,7 @@ class Handler(BaseHTTPRequestHandler):
         if why:
             return self.send(403, {'error': why})
         u = urlparse(self.path)
-        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        q = {k: v[0] for k, v in parse_qs(u.query, keep_blank_values=True).items()}
         try:
             if u.path in ('/', '/index.html'):
                 return self.send(200, (HERE / 'index.html').read_bytes(), 'text/html; charset=utf-8', PAGE_CSP)
@@ -907,7 +913,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, (ROOT / 'build' / f'{JOB}.pdf').read_bytes(), 'application/pdf')
             if u.path == '/api/export':
                 paths = json.loads(q['paths']) if 'paths' in q else None
-                if paths is not None and not (isinstance(paths, list) and all(isinstance(x, str) for x in paths)):
+                if 'paths' in q and not (isinstance(paths, list) and all(isinstance(x, str) and x for x in paths)):
                     raise UserError('paths must be a list of file and folder names')
                 note = export_note() if paths is None else None   # a selection has no .bbl
                 return self.send(200, export_zip(paths), 'application/zip',

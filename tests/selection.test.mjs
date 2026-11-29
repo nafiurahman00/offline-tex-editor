@@ -73,3 +73,8 @@ test('the report names what was deleted, kept, skipped and failed', () => {
   assert.equal(deletionReport({ deleted: [], keep: ['main.tex'], skip: [], failed: [] }, 'main.tex'),
                'Deleted 0 (moved to build/.editor-trash); kept main.tex (the main document)');
 });
+
+test('edits made during a deletion are reported as still open and recoverable', () => {
+  assert.match(deletionReport({ deleted: ['notes.tex'], keep: [], skip: [], failed: [], retained: ['notes.tex'] }, 'main.tex'),
+               /unsaved edits kept open: notes\.tex \(save to restore the deleted files\)/);
+});

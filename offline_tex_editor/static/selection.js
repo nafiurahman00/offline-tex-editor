@@ -24,12 +24,13 @@ export function forDeleting(paths, main, unsaved = []) {
 }
 
 // The status line after deleting: what was deleted, kept, skipped and could not be deleted ({ path, error } list).
-export function deletionReport({ deleted, keep, skip, failed }, main) {
+export function deletionReport({ deleted, keep, skip, failed, retained = [] }, main) {
   const list = ps => ps.join(', ');
   const out = [`Deleted ${deleted.length} (moved to build/.editor-trash)` + (deleted.length ? `: ${list(deleted)}` : '')];
   if (keep.length) out.push(`kept ${list(keep)} (${keep.length === 1 && keep[0] === main ? 'the main document' : 'the main document and its folders'})`);
   if (skip.length) out.push(`skipped ${list(skip)} (unsaved changes: save or undo them first)`);
   if (failed.length) out.push(`could not delete ${failed.map(f => `${f.path} (${f.error})`).join(', ')}`);
+  if (retained.length) out.push(`unsaved edits kept open: ${list(retained)} (save to restore the deleted files)`);
   return out.join('; ');
 }
 
