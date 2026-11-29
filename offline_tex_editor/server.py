@@ -572,10 +572,10 @@ def export_file(path):
         return None
 
 
-def export_zip(paths=None):
+def export_zip(paths=None, submission=True):
     """The project's sources as a .zip, as they are saved: its files, without build/, .git/ or other hidden files and
-    folders (.latexmkrc is kept), and with the bibliography made in the last compile (build/<job>.bbl) next to the
-    main document, named after it, which is where arXiv for one looks for it. A .bbl of the project's own is kept.
+    folders (.latexmkrc is kept). For a submission, add the bibliography made in the last compile (build/<job>.bbl)
+    next to the main document, named after it. A .bbl of the project's own is always kept.
     With `paths` (files and folders, relative to ROOT), only those files and the files in those folders, for
     downloading the files selected in the file list."""
     picked = None
@@ -604,7 +604,7 @@ def export_zip(paths=None):
                     z.writestr(d + '/', '')
                     names.add(d + '/')
         bbl, name = export_file(ROOT / 'build' / f'{JOB}.bbl'), Path(MAIN).with_suffix('.bbl').as_posix()
-        if picked is None and bbl is not None and name not in names:
+        if submission and picked is None and bbl is not None and name not in names:
             z.write(bbl, name)
     return buf.getvalue()
 
@@ -912,11 +912,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(409, {'error': 'the PDF is still being written'})
                 return self.send(200, (ROOT / 'build' / f'{JOB}.pdf').read_bytes(), 'application/pdf')
             if u.path == '/api/export':
+                kind = q.get('kind', 'submission')  # keep existing exports compatible
+                if kind not in ('sources', 'submission'):
+                    raise UserError('kind must be sources or submission')
                 paths = json.loads(q['paths']) if 'paths' in q else None
                 if 'paths' in q and not (isinstance(paths, list) and all(isinstance(x, str) and x for x in paths)):
                     raise UserError('paths must be a list of file and folder names')
-                note = export_note() if paths is None else None   # a selection has no .bbl
-                return self.send(200, export_zip(paths), 'application/zip',
+                submission = kind == 'submission'
+                note = export_note() if submission and paths is None else None
+                return self.send(200, export_zip(paths, submission=submission), 'application/zip',
                                  headers={'X-Export-Note': quote(note)} if note else None)
             if u.path == '/api/raw':
                 p = asset(q['path'])

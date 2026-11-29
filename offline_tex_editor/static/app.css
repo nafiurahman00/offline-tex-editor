@@ -91,6 +91,15 @@ main { display: grid; grid-template-columns: var(--side-width, 264px) 6px minmax
 .pane > .scroll { overflow: auto; flex: 1; min-height: 0; margin: 0 -10px; scrollbar-width: thin; }
 .paneHead { display: flex; align-items: center; gap: 2px; min-height: 40px; margin: 0 -4px -2px 0; }
 .paneHead h2 { flex: 1; margin: 0; font-size: 13px; font-weight: 650; letter-spacing: .01em; }
+/* project downloads */
+.downloadOptions { padding: 0 10px; }
+.downloadOption { display: flex; align-items: flex-start; gap: 8px; width: 100%; margin-bottom: 8px; padding: 10px;
+                  text-align: left; white-space: normal; }
+.downloadOption > .ic { margin-top: 1px; color: var(--accent); }
+.downloadOption > span { min-width: 0; font-weight: 600; }
+.downloadOption small { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; font-weight: 400; }
+#downloadNote { overflow-wrap: anywhere; }
+#downloadNote.err { color: var(--err); }
 /* a text field with its icon inside */
 .field-ic { position: relative; display: flex; }
 .field-ic .ic { position: absolute; left: 8px; top: 50%; translate: 0 -50%; width: 14px; height: 14px; color: var(--muted); }

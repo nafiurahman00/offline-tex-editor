@@ -579,8 +579,8 @@ class FileOperations(ServerCase):
 class ExportZip(ServerCase):
     """Downloading the project's sources as a .zip (/api/export), on a copy of example/ (main.tex, refs.bib)."""
 
-    def export(self):
-        code, data, r = self.get('/api/export')
+    def export(self, kind=None):
+        code, data, r = self.get('/api/export' + (f'?kind={kind}' if kind else ''))
         self.assertEqual((code, r.getheader('Content-Type')), (200, 'application/zip'), data)
         note = r.getheader('X-Export-Note')
         with zipfile.ZipFile(io.BytesIO(data)) as z:
@@ -589,6 +589,39 @@ class ExportZip(ServerCase):
     def age(self, rel, seconds):
         t = time.time() - seconds
         os.utime(self.root / rel, (t, t))
+
+    def test_sources_and_submission_are_distinct(self):
+        write(self.root, {'build/main.bbl': 'compiled bibliography', 'build/main.aux': '',
+                          'build/main.log': 'compile log', 'build/main.pdf': b'%PDF',
+                          'paper.sty': 'local style', 'refs.bst': 'bibliography style', 'figures/p.png': b'png'})
+        sources, note = self.export('sources')
+        submission, _ = self.export('submission')
+        self.assertIsNone(note)
+        self.assertNotIn('main.bbl', sources)
+        self.assertEqual(submission.pop('main.bbl'), b'compiled bibliography')
+        self.assertEqual(submission, sources)
+        self.assertTrue({'main.tex', 'refs.bib', 'paper.sty', 'refs.bst', 'figures/p.png'} <= sources.keys())
+        self.assertFalse(any(n.startswith('build/') for n in sources))
+
+    def test_sources_keep_project_bbl_without_adding_compiled_files_or_notes(self):
+        self.assertIsNone(self.export('sources')[1])   # no compiled bibliography yet
+        write(self.root, {'main.bbl': 'project bibliography', 'build/main.bbl': 'compiled bibliography'})
+        self.assertEqual(self.export('sources')[0]['main.bbl'], b'project bibliography')
+        self.assertEqual(self.export('submission')[0]['main.bbl'], b'project bibliography')
+
+    def test_explicit_submission_reports_missing_or_stale_bibliography(self):
+        self.assertIn('No bibliography', self.export('submission')[1])
+        write(self.root, {'build/main.bbl': 'old', 'build/main.aux': ''})
+        self.age('build/main.bbl', 600)
+        self.age('build/main.aux', 600)
+        self.age('main.tex', 0)
+        self.assertIn('may be out of date', self.export('submission')[1])
+        self.assertIsNone(self.export('sources')[1])
+
+    def test_unknown_export_kind_is_rejected(self):
+        for kind in ('unknown', '', 'pdf'):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.get('/api/export?kind=' + kind)[0], 400)
 
     def test_files_without_build_hidden_files_and_outside_links(self):
         write(self.root, {'figures/p.png': b'\x89PNG', '.latexmkrc': '$pdf_mode = 1;\n', '.env': 'KEY=1\n',

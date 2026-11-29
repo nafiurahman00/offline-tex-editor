@@ -130,7 +130,7 @@ function pick(e, path, open) {
   renderFiles();
 }
 const folderName = () => project.root.split(/[\\/]/).filter(Boolean).pop() || 'project';
-// Like Download sources in ⚙: open files are saved first, so the .zip has what is on screen, and a refusal is reported
+// Like the sidebar ZIP downloads: open files are saved first, so the .zip has what is on screen, and a refusal is reported
 // instead of being saved as the .zip.
 $('selDownload').onclick = async () => {
   const paths = topmost([...selected]), count = selected.size;

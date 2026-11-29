@@ -12,6 +12,7 @@ import './panels.js';
 import './git.js';
 import './webdav.js';
 import './tools.js';
+import './downloads.js';
 
 app.project = project;
 

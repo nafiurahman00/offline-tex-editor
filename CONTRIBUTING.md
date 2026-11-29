@@ -49,6 +49,10 @@ downloads, and deletion against a disposable project. With Playwright installed,
 PDF search, and both SyncTeX directions using a temporary project and a real PDF. It also requires
 `pdflatex` and `synctex`; set `VIEW_TEST_PORT` to change its test port (8989 by default).
 
+`node tests/downloads.browser.cjs` checks the sidebar's PDF, source ZIP and submission ZIP downloads, saved edits,
+and error messages against a temporary project. It requires Playwright, Chromium and `pdflatex`;
+set `DOWNLOAD_TEST_PORT` to change its test port (8991 by default).
+
 The Python tests start the real server on a free port against temporary projects; `tests/test_webdav.py` also runs
 a small WebDAV server of its own. Tests that need `git`, `latexmk`/`synctex`, `xelatex`, `biber` or `texcount` are
 skipped when those are missing; CI installs them all.
