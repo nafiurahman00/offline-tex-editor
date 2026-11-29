@@ -1,5 +1,6 @@
 // Optional Playwright + Chromium + pdflatex check against a disposable project.
 // NODE_PATH=/path/to/node_modules CHROMIUM_PATH=/path/to/chromium node tests/downloads.browser.cjs
+// Set DOWNLOAD_TEST_GRAMMAR=1 to check downloads with the optional grammar companion enabled.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -9,7 +10,8 @@ const { chromium } = require('playwright');
 
 (async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ote-downloads-'));
-  const source = '\\documentclass{article}\n\\begin{document}Download test.\\end{document}\n';
+  const grammar = process.env.DOWNLOAD_TEST_GRAMMAR === '1';
+  const source = '\\documentclass{article}\n\\begin{document}They is ready.\\end{document}\n';
   fs.writeFileSync(path.join(root, 'main.tex'), source);
   fs.mkdirSync(path.join(root, 'build'));
   execFileSync('pdflatex', ['-interaction=nonstopmode', '-halt-on-error', '-jobname=paper', '-output-directory=build', 'main.tex'], { cwd: root });
@@ -20,7 +22,8 @@ const { chromium } = require('playwright');
   const pdfPath = path.join(root, 'build/paper.pdf'), pdfBytes = fs.readFileSync(pdfPath);
   const port = process.env.DOWNLOAD_TEST_PORT || '8991', url = `http://127.0.0.1:${port}`;
   const server = spawn('python3', ['-m', 'offline_tex_editor', '--root', root, '--jobname', 'paper',
-    '--port', port, '--no-initial-compile'], { cwd: path.resolve(__dirname, '..'), stdio: ['ignore', 'pipe', 'pipe'] });
+    '--port', port, '--no-initial-compile', ...(grammar ? ['--grammar'] : [])],
+    { cwd: path.resolve(__dirname, '..'), stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '', browser;
   server.stdout.on('data', data => { output += data; }); server.stderr.on('data', data => { output += data; });
   try {
@@ -44,6 +47,11 @@ const { chromium } = require('playwright');
       return state.current === 'main.tex' && state.settings?.job === 'paper';
     });
     await page.locator('#auto').uncheck();
+    if (grammar) {
+      await page.getByRole('tab', { name: 'Grammar', exact: true }).click();
+      await wait(() => document.querySelectorAll('.grammar-issue').length > 0);
+      assert.match(await page.locator('.grammar-issues').textContent(), /are/);
+    }
     await page.getByRole('tab', { name: 'Download', exact: true }).click();
     assert.equal(await page.locator('#downloadPane').isVisible(), true);
     assert.equal(await page.locator('#filesPane').isVisible(), false);
@@ -102,7 +110,7 @@ const { chromium } = require('playwright');
     await page.unroute('**/api/export?*');
     assert.deepEqual(errors, []);
     if (process.env.DOWNLOAD_TEST_SCREENSHOT) await page.screenshot({ path: process.env.DOWNLOAD_TEST_SCREENSHOT });
-    console.log('Sidebar PDF, source ZIP, submission ZIP, saved edits, and download errors: passed');
+    console.log(`Sidebar PDF, source ZIP, submission ZIP, saved edits, and download errors${grammar ? ' with grammar enabled' : ''}: passed`);
   } finally {
     if (browser) await browser.close();
     server.kill('SIGTERM');

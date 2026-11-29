@@ -52,6 +52,8 @@ PDF search, and both SyncTeX directions using a temporary project and a real PDF
 `node tests/downloads.browser.cjs` checks the sidebar's PDF, source ZIP and submission ZIP downloads, saved edits,
 and error messages against a temporary project. It requires Playwright, Chromium and `pdflatex`;
 set `DOWNLOAD_TEST_PORT` to change its test port (8991 by default).
+With the optional companion installed or in a neighboring checkout, set `DOWNLOAD_TEST_GRAMMAR=1` to check
+grammar suggestions and downloads together.
 
 The Python tests start the real server on a free port against temporary projects; `tests/test_webdav.py` also runs
 a small WebDAV server of its own. Tests that need `git`, `latexmk`/`synctex`, `xelatex`, `biber` or `texcount` are

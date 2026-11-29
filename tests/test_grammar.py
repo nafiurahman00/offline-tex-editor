@@ -31,11 +31,11 @@ class GrammarLaunchTests(unittest.TestCase):
             self.assertIsNot(server.Handler, original_handler)
             raise RuntimeError('startup interrupted')
 
-        # Force discovery through the neighboring private checkout, as start.sh
+        # Force discovery through the neighboring companion checkout, as start.sh
         # does with the system Python rather than the checker's virtualenv.
-        checkout = grammar.Path(grammar.__file__).resolve().parents[2] / 'offline-tex-grammar'
-        if not (checkout / 'offline_tex_grammar' / '__init__.py').is_file():
-            self.skipTest('neighboring private grammar checkout is absent')
+        checkout = grammar.Path(grammar.__file__).resolve().parents[2] / 'offline-grammar-checker'
+        if not (checkout / 'offline_grammar_checker' / '__init__.py').is_file():
+            self.skipTest('neighboring grammar checker checkout is absent')
         with patch.object(grammar.importlib.util, 'find_spec', return_value=None), \
                 patch.object(server, 'run_editor', side_effect=run):
             with self.assertRaisesRegex(RuntimeError, 'startup interrupted'):

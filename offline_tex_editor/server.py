@@ -1011,7 +1011,7 @@ def main(argv=None):
     ap.add_argument('--open', action='store_true', help='open the editor in the default browser')
     ap.add_argument('--no-initial-compile', action='store_true')
     ap.add_argument('--grammar', action='store_true',
-                    help='enable the local grammar checker (installed package or neighboring offline-tex-grammar checkout)')
+                    help='enable local grammar and spelling checks (installed package or neighboring offline-grammar-checker checkout)')
     ap.add_argument('--webdav', metavar='URL',
                     help='first get the project from this WebDAV folder (or send it there), and keep the two connected; '
                          '--root is created if needed')

@@ -12,15 +12,15 @@ def integration():
     from . import server
 
     with ExitStack() as stack:
-        if importlib.util.find_spec('offline_tex_grammar') is None:
-            checkout = Path(__file__).resolve().parents[2] / 'offline-tex-grammar'
-            if not (checkout / 'offline_tex_grammar' / '__init__.py').is_file():
-                raise SystemExit('--grammar needs the offline-tex-grammar package. Install the private checkout '
-                                 'with pip install -e /path/to/offline-tex-grammar, or place it next to this editor checkout.')
+        if importlib.util.find_spec('offline_grammar_checker') is None:
+            checkout = Path(__file__).resolve().parents[2] / 'offline-grammar-checker'
+            if not (checkout / 'offline_grammar_checker' / '__init__.py').is_file():
+                raise SystemExit('--grammar needs the offline-grammar-checker package. Install the companion checkout '
+                                 'with pip install -e /path/to/offline-grammar-checker, or place it next to this editor checkout.')
             location = str(checkout)
             sys.path.insert(0, location)
             stack.callback(sys.path.remove, location)
 
-        from offline_tex_grammar.editor import integration as extend_editor
+        from offline_grammar_checker.editor import integration as extend_editor
         with extend_editor(server):
             yield
