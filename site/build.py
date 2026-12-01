@@ -15,6 +15,7 @@ import html
 import json
 import re
 import shutil
+import struct
 from pathlib import Path
 from string import Template
 
@@ -163,20 +164,45 @@ def version():
     return re.search(r"__version__ = '([^']+)'", text).group(1)
 
 
+def image_size(path):
+    """(width, height) of a PNG or JPEG, so the page keeps its layout while images load; None if unknown."""
+    data = path.read_bytes() if path.is_file() else b''
+    if data[:8] == b'\x89PNG\r\n\x1a\n':
+        return struct.unpack('>II', data[16:24])
+    i = 2 if data[:2] == b'\xff\xd8' else len(data)
+    while i + 9 <= len(data) and data[i] == 0xFF:
+        marker, length = data[i + 1], int.from_bytes(data[i + 2:i + 4], 'big')
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):   # a start-of-frame segment
+            height, width = struct.unpack('>HH', data[i + 5:i + 9])
+            return width, height
+        i += 2 + length
+    return None
+
+
+def figure(alt, src, number, config):
+    """A screenshot as a numbered figure; images served from this site are linked relatively."""
+    if src.startswith(config['site_url']):
+        src = src[len(config['site_url']):]
+    local = HERE / src
+    size = image_size(local)
+    dims = f' width="{size[0]}" height="{size[1]}"' if size else ''
+    if local.is_file():   # a new screenshot gets a new URL, so browsers do not show a cached old one
+        src += '?v=' + hashlib.sha256(local.read_bytes()).hexdigest()[:10]
+    lazy = ' loading="lazy"' if number > 1 else ''
+    return (f'<figure class="shot"><img src="{attr(src)}" alt="{attr(alt)}"{dims}{lazy}>'
+            f'<figcaption>Figure {number}: {html.escape(alt, quote=False)}</figcaption></figure>')
+
+
 def page(config):
     """index.html: the README (title, lead, screenshot, sections), then contact and the suggestion box."""
     blocks = render((REPO / 'README.md').read_text(encoding='utf-8'))
     title = next(b for b in blocks if b[0] == 'h1')[2]
     rest = blocks[[b[0] for b in blocks].index('h1') + 1:]
-    lead, figure, dropping = [], '', False
+    lead, shot, dropping = [], '', False
     while rest and rest[0][0] in ('p', 'img'):
         kind, body, extra = rest.pop(0)
-        if kind == 'img' and not figure:
-            alt, src = extra
-            if src.startswith(config['site_url']):    # served from this site: link it relatively
-                src = src[len(config['site_url']):]
-            figure = (f'<figure class="shot"><img src="{attr(src)}" alt="{attr(alt)}" width="1558" height="784">'
-                      f'<figcaption>Figure 1: {html.escape(alt, quote=False)}</figcaption></figure>')
+        if kind == 'img' and not shot:
+            shot = figure(*extra, 1, config)
         else:
             lead.append(body)
     # Sections the site replaces with its own (the README's pointer to the suggestion box, say).
@@ -187,12 +213,15 @@ def page(config):
         if not dropping:
             kept.append(b)
     toc = [(b[2], slug(b[2])) for b in kept if b[0] == 'h2'] + [('Contact', 'contact'), ('Suggestion box', 'suggest')]
+    # Further screenshots in the README become numbered figures too.
+    numbers = iter(range(2, len(kept) + 2))
+    content = '\n'.join(figure(*b[2], next(numbers), config) if b[0] == 'img' else b[1] for b in kept)
     # Links from the README back to this site become links within the page.
-    content = '\n'.join(b[1] for b in kept).replace(f'href="{config["site_url"]}#', 'href="#')
+    content = content.replace(f'href="{config["site_url"]}#', 'href="#')
     email = config.get('email', '').strip()
     # Asset URLs carry a hash of their content, so browsers fetch new versions instead of cached ones.
     stamp = lambda name: hashlib.sha256((HERE / 'assets' / name).read_bytes()).hexdigest()[:10]
-    values = dict(config, title=html.escape(title), version=version(), lead='\n'.join(lead), figure=figure,
+    values = dict(config, title=html.escape(title), version=version(), lead='\n'.join(lead), figure=shot,
                   css_v=stamp('style.css'), js_v=stamp('site.js'),
                   content=content,
                   toc='\n'.join(f'<li><a href="#{s}">{html.escape(t)}</a></li>' for t, s in toc),

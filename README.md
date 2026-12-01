@@ -1,12 +1,27 @@
 # Offline TeX Editor
 
 A LaTeX editor that runs on your own machine and opens in your browser: edit, recompile with `latexmk`, and
-preview the PDF side by side with SyncTeX in both directions.
+preview the PDF side by side or in its own tab, with SyncTeX in both directions.
 
 Fully offline: no accounts, no cloud, no internet connection needed. It runs as a small server on your computer,
 and goes online only when you sync with GitHub or share the project with your team through a WebDAV folder.
 
 ![The editor with LaTeX source on the left and the compiled PDF on the right](https://offline-tex-editor.github.io/assets/editor.jpg)
+
+## Highlights
+
+- **Work on a paper as a team, over WebDAV.** Share a project through a folder on Nextcloud, ownCloud or a NAS.
+  Everyone edits their own copy, offline, and presses **Sync**: edits to the same file are merged, and nothing on the
+  server is overwritten by accident. See [Sharing a project over WebDAV](#sharing-a-project-over-webdav)
+- **Grammar and spelling checks that stay on your machine** (new in 0.4.0). With the optional grammar checker, the
+  Grammar panel checks the open file or the whole project, highlights each suggestion in the source, marks the files
+  that have some, and applies fixes you can undo. Nothing is sent to a cloud service. See
+  [Grammar checker](#grammar-checker)
+- **Split or Separate view** (new in 0.4.0). Keep the editor and the PDF side by side, or give each the whole width
+  as Editor and PDF tabs, which suits a laptop screen. Switching keeps unsaved edits, the cursor and scroll
+  positions. See [View options](#view-options)
+- **Ready to submit** (new in 0.4.0). Download the compiled PDF, the sources as a .zip, or a submission .zip with the
+  bibliography (`.bbl`) for arXiv or a journal, from the sidebar
 
 ## Install
 
@@ -65,7 +80,7 @@ found, pip put it in a folder that is not on your PATH (pip prints a warning nam
   `sudo apt install latexmk texlive-latex-recommended`; macOS: MacTeX). With MiKTeX on Windows, `latexmk` also
   needs Perl.
 - Optional: `git` for the Git panel (and for merging teammates' changes over WebDAV), `biber` for biblatex,
-  `texcount` for the word count
+  `texcount` for the word count, and the [grammar checker](#grammar-checker) (with Java for its fuller engine)
 - A browser from 2024 or later
 
 Developed and tested on Linux. It is expected to work on macOS; on Windows it has not yet been tried with a real
@@ -80,15 +95,25 @@ TeX installation, so reports are welcome.
   highlighted and counted, with options for case, whole words and regular expressions; replace one match at a
   time or all at once (one undo step)
 - Autocompletion for `\ref`/`\cref` labels, `\cite` keys (matching author and title too), environments (`\begin`
-  adds the `\end`), file names in `\input` and `\includegraphics`, and commands, including your own `\newcommand`s
+  adds the `\end`), file names in `\input` and `\includegraphics`, and commands, including your own `\newcommand`s,
+  `\NewDocumentCommand`s and `\newtheorem`s
+- Ctrl/Cmd+B and Ctrl/Cmd+I put the selection in `\textbf{}` or `\textit{}`, or take it out again
 - Spell check with your browser's dictionary, which skips LaTeX commands (turn it on in ⚙)
 - Files changed by other programs reload automatically; saving over a newer version on disk asks first. Encodings
   (UTF-8 or Latin-1) and line endings (LF or CRLF) are kept as they are
 
+**Grammar and spelling (optional)**
+- With the [grammar checker](#grammar-checker) installed and `--grammar`: grammar and spelling suggestions for the
+  open file or the whole project, highlighted in the source, each with an explanation and, where there is one, a fix
+- Files with suggestions get a marker in the file tree; fixes go through the editor's undo history and stay unsaved
+  until you save
+- English (US or UK), a project dictionary for your own words, and rules you can switch off per project. LaTeX
+  commands, math and code are skipped. It runs offline: LanguageTool, when installed, runs on your machine
+
 **The project**
 - File tree with images and PDFs; create, rename, move and delete files and folders (deleted files go to
   `build/.editor-trash/`, so mistakes can be undone); add files with a button or by dropping them on a folder;
-  preview images and PDF figures
+  preview images and PDF figures. Drag the sidebar's edge to resize it
 - Paste a screenshot, or drop images (PDF, PNG, JPEG, EPS) onto the editor: they are saved in the `figures`
   folder next to the main document (or `figs`, `images`, `img`, `graphics`; without one, next to the main document),
   and an `\includegraphics` for each is put where you pasted or dropped them. In file names, characters that
@@ -158,6 +183,28 @@ TeX installation, so reports are welcome.
 
 ## What's new
 
+### 0.4.0 (2026-12-01)
+
+- **Grammar and spelling checks**, offline, with the optional grammar checker: start the editor with `--grammar` and
+  open the new Grammar panel. It checks the open file or the whole project, highlights suggestions in the source,
+  marks files that have some, and applies fixes you can undo. English (US or UK) and a project dictionary. See
+  [Grammar checker](#grammar-checker)
+- **Split and Separate views**: the editor and the PDF side by side, or each in its own full-width tab (Editor and
+  PDF). Switching keeps unsaved edits, the cursor and scroll positions. See [View options](#view-options)
+- **Downloads** from the sidebar's download icon: the compiled PDF, the sources as a .zip, or the submission files
+  for arXiv or a journal, with the `.bbl` next to the main document
+- Paste a screenshot, or drop images onto the editor: they are saved in the `figures` folder and an
+  `\includegraphics` is put where you pasted them
+- Select several files and folders with Ctrl/Cmd+click or Shift+click, then download them as a .zip or delete them
+  together
+- Ctrl/Cmd+B and Ctrl/Cmd+I for bold and italic, also through nested commands and across paragraphs
+- The Files sidebar can be resized. Add files, New file and New folder use the folder that was clicked last
+- LaTeX runs in the main document's folder, so a main document in a subfolder finds the files next to it; file names
+  in `\input` and `\includegraphics` are completed from there
+- Completion knows commands defined with `\NewDocumentCommand`, `\DeclareRobustCommand` and `\newtheorem`, and offers
+  labels in `\hyperref[...]` (no longer in `\href`)
+- pdfTeX's own errors are listed; a Lua error, or a missing BibTeX style or database, is listed once
+
 ### 0.3.2 (2026-11-23)
 
 - A missing or extra brace, a missing `\begin{document}` or a command that belongs in the preamble is shown in
@@ -218,34 +265,12 @@ TeX installation, so reports are welcome.
 | `--host ADDR` | `127.0.0.1` | bind address; the default is reachable only from your machine |
 | `--open` | off | open the editor in your browser |
 | `--no-initial-compile` | off | skip the compile at start-up |
-| `--grammar` | off | enable the optional `offline-grammar-checker` companion |
+| `--grammar` | off | turn on the optional [grammar checker](#grammar-checker), installed separately |
 | `--webdav URL` | | get the project from this WebDAV folder first (or send it there), and stay connected to it |
 | `--webdav-user NAME` | | user name for `--webdav`; the password is asked for, unless it is in `~/.netrc` |
 | `--version` | | print the version |
 
 The PDF and auxiliary files go to `build/` in the project folder.
-
-### Optional grammar checker
-
-The `offline-grammar-checker` companion adds grammar and spelling suggestions, source highlights, project checks, and
-amber **A with a checkmark** icons beside files with suggestions.
-It is installed separately and is not bundled with the editor.
-
-With its checkout next to this repository, start the editor with:
-
-```bash
-./start.sh --grammar --root path/to/your/project --open
-```
-
-Open **Grammar** using the **A with a checkmark** icon in the left sidebar. **Check now** reviews the current
-buffer; **Check project** reviews the project's source files. Click a file marker to open its suggestions.
-An installed companion in the same Python environment is also supported. Leave out `--grammar` to launch
-the editor on its own.
-
-The starter engine has 14 grammar rules. For spelling and broader offline grammar checks, install Java and run
-`python3 -m offline_grammar_checker.setup` from the checker checkout once. The panel reports the engine in use and offers US/UK English selection.
-See [Integrating Offline Grammar Checker](docs/grammar-integration.md) for installation in a shared environment,
-Windows instructions, updating, verification, and troubleshooting.
 
 ## Main document and engine
 
@@ -294,6 +319,39 @@ two, and keeps the server's version of any file that differs as a "(server copy)
   first" with its "(server copy)": keep what you need in your file, delete the copy, and sync again.
 - **Sync often**, at least before and after a working session: the sooner changes travel, the fewer conflicts.
 
+## Grammar checker
+
+The optional grammar checker,
+[offline-grammar-checker](https://github.com/offline-tex-editor/offline-grammar-checker), adds grammar and spelling
+suggestions to the editor. Like the editor, it runs on your machine: no account, no API key, and your text is not
+sent anywhere. It is installed separately, into the same Python environment as the editor:
+
+```bash
+pip install \
+  git+https://github.com/offline-tex-editor/offline-grammar-checker.git
+offline-tex-editor --grammar --root path/to/your/project --open
+```
+
+With pipx, add it to the editor's environment with
+`pipx inject offline-tex-editor git+https://github.com/offline-tex-editor/offline-grammar-checker.git`. From a clone
+of the editor, clone the checker into the same parent folder and run `./start.sh --grammar` (or
+`.\start.cmd --grammar`); nothing needs to be installed. Without `--grammar`, the editor runs on its own.
+
+Open **Grammar** with the **A with a checkmark** icon on the left. **Check now** checks the open file, unsaved edits
+included; **Check project** checks the project's `.tex` files. Click a suggestion to select its text, then apply its
+fix (Ctrl/Cmd+Z undoes it) or ignore the rule for this project. Files with suggestions get the same icon in the file
+tree. **Add to dictionary** accepts a word throughout the project (saved in this browser); choose English (US) or
+English (UK) for spelling.
+
+![The Grammar panel listing four suggestions for the introduction, each underlined in the source](https://offline-tex-editor.github.io/assets/grammar.jpg)
+
+Out of the box it uses 14 built-in grammar rules and no spelling dictionary. For spelling and much broader grammar
+checks, install Java and run `python -m offline_grammar_checker.setup` once: it downloads LanguageTool 6.6 (about
+240 MiB, checked against a SHA-256 sum) into your cache folder. The editor then starts it at the first check, on
+`127.0.0.1` only, and stops it on exit; the panel shows which engine is in use.
+[Integrating Offline Grammar Checker](https://github.com/offline-tex-editor/offline-tex-editor/blob/main/docs/grammar-integration.md)
+covers the setup with pipx, Windows, updating, and troubleshooting.
+
 ## View options
 
 Use the **View** selector above the document to choose:
@@ -305,6 +363,8 @@ Use the **View** selector above the document to choose:
 Switching views keeps unsaved edits, the source cursor, and scroll positions. Your browser remembers the view
 mode and the selected tab. **Sync → PDF**, PDF search, zoom, and page navigation reveal the PDF tab;
 opening a source file, double-clicking the PDF, or showing an edit conflict reveals the Editor tab.
+
+![Separate view: the PDF tab uses the whole width, with the Editor tab next to it at the top right](https://offline-tex-editor.github.io/assets/separate.jpg)
 
 ## Keyboard shortcuts
 
@@ -343,6 +403,9 @@ The editor is meant for one person on their own machine. It has no login, so:
   checks as everything else: they stay inside the project folder, never go into `.git/` or `build/`, and are limited
   to editable types, images and PDFs. A `.latexmkrc` from the server is downloaded only when you accept it. Still,
   syncing a folder means trusting the people who can write to it, as with a shared git repository.
+- With `--grammar`, grammar checks go through the editor's own server, with the same checks as other requests.
+  LanguageTool, when installed, runs as a separate process that listens only on `127.0.0.1`; checking never goes
+  online, and the grammar checker does not change project files on its own
 - Compiling runs `latexmk`, which reads the project's `.latexmkrc` (Perl code); `--shell-escape` lets the document
   run programs. Only compile projects you trust, as with any LaTeX toolchain.
 

@@ -5,11 +5,34 @@ editor without adding a required dependency to the editor. Clone the companion f
 [`offline-tex-editor/offline-grammar-checker`](https://github.com/offline-tex-editor/offline-grammar-checker).
 The editor's repository and installation do not include the companion's source or LanguageTool binaries.
 
+The `--grammar` option is in Offline TeX Editor 0.4.0 and later. Releases 0.3.x from PyPI do not recognize it.
+
+## With the editor from PyPI
+
+Install the companion from GitHub into the same Python environment as the editor:
+
+```bash
+python -m pip install --upgrade offline-tex-editor
+python -m pip install \
+  git+https://github.com/offline-tex-editor/offline-grammar-checker.git
+offline-tex-editor --grammar --root /path/to/your/project --open
+```
+
+With pipx, inject the companion into the editor's environment instead:
+
+```bash
+pipx upgrade offline-tex-editor
+pipx inject offline-tex-editor git+https://github.com/offline-tex-editor/offline-grammar-checker.git
+offline-tex-editor --grammar --root /path/to/your/project --open
+```
+
+To update the companion later, run the same `pip install` with `--upgrade --force-reinstall`, or
+`pipx inject --force` with the same address.
+
 ## Install both checkouts in one environment
 
-Use the editor checkout containing the `--grammar` option. Older installed releases may not recognize that
-option; install the current checkout as shown below. The checkouts can be in any directories when both are
-installed in the same Python environment.
+For development, or to follow both repositories' `main` branches, install the two checkouts instead. The checkouts
+can be in any directories when both are installed in the same Python environment.
 
 From a parent directory, clone both repositories:
 
@@ -63,7 +86,7 @@ checkout. Installing the companion in the launching interpreter takes precedence
 
 The companion also provides `offline-tex-editor-grammar`, which launches the same editor with grammar enabled.
 Choose either that command or `offline-tex-editor --grammar`; the plain `offline-tex-editor` command keeps
-grammar disabled. The integration targets Offline TeX Editor 0.3.x.
+grammar disabled. The integration supports Offline TeX Editor 0.4.x.
 
 ## Enable the fuller offline engine
 
@@ -76,7 +99,10 @@ Then, in the shared Python environment, run:
 python -m offline_grammar_checker.setup
 ```
 
-For neighboring checkouts without installation, run that command from `offline-grammar-checker` instead.
+For neighboring checkouts without installation, run that command from `offline-grammar-checker` instead. With
+pipx, run it with the editor's own Python: on Linux and macOS,
+`"$(pipx environment --value PIPX_LOCAL_VENVS)/offline-tex-editor/bin/python" -m offline_grammar_checker.setup`;
+on Windows, `Scripts\python.exe` in that folder.
 Setup downloads a pinned, SHA-256-verified LanguageTool 6.6 archive from languagetool.org, about 240 MiB,
 and installs it under `~/.cache/offline-grammar-checker/LanguageTool-6.6` on all platforms. It preserves the
 distribution's own license files. An existing distribution can be selected through
@@ -143,7 +169,7 @@ unsaved edits before reloading. A browser refresh alone does not reload Python a
 | Symptom | Check |
 |---|---|
 | No grammar icon | Confirm `--grammar` is in the running server's command, use its printed URL, restart it after updates, then hard-refresh the browser. |
-| `unrecognized arguments: --grammar` | The command points at an older editor installation. Install this checkout in the launching environment, or run its `start.sh`/`start.cmd`. |
+| `unrecognized arguments: --grammar` | The command points at an editor older than 0.4.0. Upgrade it (`pip install --upgrade offline-tex-editor` or `pipx upgrade offline-tex-editor`), install this checkout in the launching environment, or run its `start.sh`/`start.cmd`. |
 | Companion package not found | Install both packages in the same environment or use the neighboring directory layout. |
 | Only 14 starter rules | Verify `java -version`, run setup, check the engine directory/environment variable, and restart the editor. |
 | No suggestions in `main.tex` | It may mostly contain includes. Run **Check project**, or open a prose section; zero suggestions do not guarantee error-free writing. |

@@ -1,2 +1,2 @@
 """Offline TeX Editor: a LaTeX editor that runs on your own machine and opens in your browser."""
-__version__ = '0.3.2'
+__version__ = '0.4.0'
