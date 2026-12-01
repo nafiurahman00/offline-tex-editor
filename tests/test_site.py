@@ -57,7 +57,13 @@ class Site(unittest.TestCase):
             self.assertIn(f'href="https://github.com/{CONFIG["repo"]}"', page)   # the source code
             self.assertIn('id="from-the-source-code"', page)   # the masthead links to it
             self.assertIn('git clone', page)
-            self.assertIn('src="assets/editor.jpg"', page)   # the README's absolute image link, made local
+            # the README's absolute image links, made local, as numbered figures with their size and a content stamp
+            shots = re.findall(rf'\]\({re.escape(CONFIG["site_url"])}assets/([^)]+)\)', readme)
+            self.assertIn('editor.jpg', shots)
+            for n, name in enumerate(shots, 1):
+                self.assertRegex(page, rf'src="assets/{re.escape(name)}\?v=[0-9a-f]{{10}}"[^>]* width="\d+" height="\d+"')
+                self.assertIn(f'<figcaption>Figure {n}:', page)
+                self.assertTrue((out / 'assets' / name).is_file(), name)
             # every generated file has its placeholders filled in (the README itself may contain "$", e.g. $pdf_mode)
             names = set(re.findall(r'\$([a-z_]+)', (REPO / 'site' / 'template.html').read_text(encoding='utf-8')))
             for src in (REPO / 'site' / 'public').rglob('*'):
