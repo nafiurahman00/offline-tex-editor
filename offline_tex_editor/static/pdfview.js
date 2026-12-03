@@ -2,6 +2,7 @@
 import * as pdfjsLib from '../vendor/pdfjs/pdf.min.mjs';
 import { $, el, app, state, store, api, setStatus, debounce } from './util.js';
 import { normalize, indexText, findAll, matchSpans } from './textindex.js';
+import { pageLines, referencesPage } from './submitcheck.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
 // isEvalSupported: false keeps pdf.js from compiling fonts to code, a defence against malicious PDFs (such as one
@@ -115,6 +116,22 @@ export async function renderPdfPage(url) {
     await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
     return c;
   } finally { setTimeout(() => doc.destroy(), 0); }
+}
+
+// The compiled PDF's page count, where its references start, and the author in its metadata (for the checks before
+// submitting), or null when there is no PDF.
+export async function pdfFacts() {
+  const res = await fetch('/pdf?t=' + Date.now());
+  if (!res.ok) return null;
+  const doc = await pdfjsLib.getDocument({ data: await res.arrayBuffer(), ...OPEN }).promise;
+  try {
+    const pages = [];
+    for (let i = 1; i <= doc.numPages; i++) pages.push(pageLines((await (await doc.getPage(i)).getTextContent()).items));
+    const { info, metadata } = await doc.getMetadata();
+    const creator = metadata?.get('dc:creator');
+    return { pages: doc.numPages, refsPage: referencesPage(pages),
+             author: (info?.Author || (Array.isArray(creator) ? creator.join(', ') : creator) || '').trim() };
+  } finally { doc.destroy(); }
 }
 
 $('zoomIn').onclick = () => { app.showPdf(); zoom = Math.min(4, zoom * 1.15); store.set('zoom', zoom); loadPdf(); };
@@ -336,4 +353,4 @@ $('findPrev').onclick = () => gotoMatch(find.cur - 1);
 $('findClose').onclick = closeFind;
 $('findBtn').onclick = openFind;
 
-Object.assign(app, { loadPdf, resetPdf, renderPdfPage, syncToPdf, openFind, refitPdf });
+Object.assign(app, { loadPdf, resetPdf, renderPdfPage, syncToPdf, openFind, refitPdf, pdfFacts });

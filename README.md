@@ -131,6 +131,12 @@ TeX installation, so reports are welcome.
   files)**. Both ZIP options save open files first and include source files, styles, bibliography and figures,
   without `build/` and hidden files (except `.latexmkrc`). The submission ZIP also adds the bibliography from the
   last compile (`.bbl`) next to the main document; recompile first to update it. Check your venue's submission rules
+- **Before you submit**, in the same panel: a check of the last compile, the PDF and the saved sources for errors,
+  undefined references and citations, lines that stick out into the margin, TODO notes left in the text, and the
+  page count against your page limit (it finds the page where the references start). For a double-blind review it
+  also looks for what can give the authors away: an author in the PDF's properties, acknowledgements, wording such
+  as "our previous work", links to GitHub or GitLab, and acmart without its `anonymous` option. Each finding links to
+  its line
 
 **Compiling**
 - Recompiles on save (can be switched off) or with Ctrl/Cmd+Enter; a Stop button and a time limit for runaway

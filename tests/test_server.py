@@ -1288,5 +1288,71 @@ class MissingLatexmk(ServerCase):
         self.assertFalse(self.get('/api/status')[1]['running'])
 
 
+
+class Overfull(unittest.TestCase):
+    def test_file_of_each_box(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            log = '\n'.join([
+                '(./main.tex LaTeX2e <2024-11-01>',
+                '(/usr/share/texlive/texmf-dist/tex/latex/base/article.cls (/usr/share/x/size10.clo))',
+                '(./sections/intro.tex [1]',
+                'Overfull \\hbox (12.5pt too wide) in paragraph at lines 7--9',
+                '[]\\OT1/cmr/m/n/10 text with a ( paren that does not close',
+                '',
+                'Overfull \\hbox (0.4pt too wide) in paragraph at lines 11--11',
+                '[]\\OT1/cmr/m/n/10 tiny',
+                '',
+                ')',
+                'Overfull \\hbox (30.0pt too wide) in alignment at lines 20--24',
+                '',
+                '(/usr/share/texlive/texmf-dist/tex/latex/x/x.sty',
+                'Overfull \\hbox (5.0pt too wide) detected at line 3',
+                ')',
+                ')',
+            ])
+            self.assertEqual(latexlog.overfull(log, root), [
+                {'file': 'main.tex', 'line': 20, 'pt': 30.0, 'external': False},
+                {'file': 'sections/intro.tex', 'line': 7, 'pt': 12.5, 'external': False},
+                {'file': '/usr/share/texlive/texmf-dist/tex/latex/x/x.sty', 'line': 3, 'pt': 5.0, 'external': True}])
+
+
+class SubmissionCheck(ServerCase):
+    files = {
+        'main.tex': '\\documentclass[sigconf,review]{acmart}\n\\begin{document}\n\\input{sections/intro}\n'
+                    '% TODO a comment does not count, nor our previous work here\n\\end{document}\n',
+        'sections/intro.tex': 'As in our previous work~\\cite{me}, see \\url{https://github.com/someone/tool}.\n'
+                              '\\todo{finish this}\nWe previously showed it.\n\\begin{acks}\nThanks.\n\\end{acks}\n',
+    }
+
+    def test_sources(self):
+        code, r, _ = self.get('/api/check')
+        self.assertEqual(code, 200, r)
+        self.assertEqual((r['compiled'], r['errors'], r['stale'], r['overfull']), (False, 0, False, []))
+        self.assertEqual((r['doc_class'], r['anonymous']), ('acmart', False))   # review is not anonymous
+        at = lambda kind: [(f['file'], f['line'], f['text']) for f in r[kind]]
+        self.assertEqual(at('todo'), [('sections/intro.tex', 2, '\\todo')])
+        self.assertEqual(at('self_cite'), [('sections/intro.tex', 1, 'our previous work'),
+                                           ('sections/intro.tex', 3, 'We previously showed')])
+        self.assertEqual(at('link'), [('sections/intro.tex', 1, 'https://github.com/someone')])
+        self.assertEqual(at('acks'), [('sections/intro.tex', 4, '\\begin{acks}')])
+        (self.root / 'main.tex').write_text('\\documentclass[sigconf, anonymous]{acmart}\n')
+        self.assertTrue(self.get('/api/check')[1]['anonymous'])
+
+    @unittest.skipUnless(HAVE_TEX, 'latexmk/synctex not installed')
+    def test_after_a_compile(self):
+        write(self.root, {'main.tex': '\\documentclass{article}\n\\begin{document}\n\\input{sections/intro}\n'
+                                      'See \\ref{nowhere} and \\cite{ghost,knuth}.\n\\end{document}\n',
+                          'sections/intro.tex': 'Fine.\n\n\\noindent\\hbox to 1.2\\textwidth{Too wide}\n\n'})
+        self.compile()
+        r = self.get('/api/check')[1]
+        self.assertEqual((r['compiled'], r['stale']), (True, False))
+        self.assertEqual((r['undefined_refs'], r['undefined_cites']), (['nowhere'], ['ghost', 'knuth']))
+        self.assertEqual([(o['file'], o['external']) for o in r['overfull']], [('sections/intro.tex', False)])
+        time.sleep(0.05)
+        (self.root / 'sections' / 'intro.tex').write_text('Changed.\n')
+        self.assertTrue(self.get('/api/check')[1]['stale'])
+
+
 if __name__ == '__main__':
     unittest.main()
