@@ -22,12 +22,13 @@ import shutil
 import signal
 import socket
 import subprocess
+import tarfile
 import threading
 import time
 import webbrowser
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, quote, urlparse, urlsplit
 
 from . import __version__, gitapi, latexlog, project, webdav
@@ -61,6 +62,7 @@ compile_lock = threading.Lock()
 git_lock = threading.Lock()
 webdav_lock = threading.Lock()
 fs_lock = threading.Lock()
+markup_lock = threading.Lock()
 proc_state = {'proc': None, 'stop': False, 'force_next': False, 'last_sig': None}
 last_compile = {}
 
@@ -472,6 +474,81 @@ def changes():
     return {'baseline': True, 'from': prev['time'], 'to': last['time'], 'files': files}
 
 
+# ---------- a PDF of the changes since a commit ----------
+# latexdiff marks up the differences between the sources in a git commit and the saved ones, and the result is
+# compiled in build/.editor-latexdiff/. The project's files, its build files and its PDF are not touched.
+
+def markup_dir():
+    return ROOT / 'build' / '.editor-latexdiff'
+
+
+def old_sources(rev, dest):
+    """Write the project's text files as they were in commit `rev` to `dest`, at their paths in the project."""
+    top = gitapi.repo_top(ROOT)
+    prefix = Path(os.path.relpath(ROOT, top)).as_posix()
+    gitapi.run(top, 'rev-parse', '--verify', '--quiet', rev + '^{commit}')
+    p = subprocess.run(['git', 'archive', '--format=tar', rev, '--', prefix], cwd=top, capture_output=True,
+                       timeout=120, env=gitapi.ENV)
+    if p.returncode != 0:
+        raise gitapi.GitError(p.stderr.decode('utf-8', 'replace').strip() or 'git archive failed')
+    with tarfile.open(fileobj=io.BytesIO(p.stdout)) as tar:
+        for member in tar:
+            name = PurePosixPath(member.name)
+            if prefix != '.':
+                if PurePosixPath(prefix) not in name.parents:
+                    continue
+                name = name.relative_to(prefix)
+            if not member.isfile() or name.is_absolute() or '..' in name.parts or not project.is_editable(Path(name.name)):
+                continue
+            target = dest / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(tar.extractfile(member).read())
+
+
+def changes_pdf(rev):
+    """Mark up the changes since commit `rev` with latexdiff and compile them to build/.editor-latexdiff/."""
+    if shutil.which('latexdiff') is None:
+        raise UserError('latexdiff not found. It comes with TeX Live (on Debian and Ubuntu: the latexdiff package).')
+    if not re.fullmatch(r'[0-9a-f]{4,40}', rev or ''):
+        raise UserError('bad revision')
+    if not markup_lock.acquire(blocking=False):
+        raise Conflict({'error': 'a PDF of the changes is already being made'})
+    try:
+        out = markup_dir()
+        shutil.rmtree(out, ignore_errors=True)
+        old_sources(rev, out / 'old')
+        if not (out / 'old' / MAIN).is_file():
+            raise UserError(f'{MAIN} is not in commit {rev}')
+        diff = subprocess.run(['latexdiff', '--flatten', str(out / 'old' / MAIN), str(ROOT / MAIN)], cwd=main_dir(),
+                              capture_output=True, timeout=TIMEOUT)
+        if diff.returncode != 0 or b'\\begin{document}' not in diff.stdout:
+            why = diff.stderr.decode('utf-8', 'replace').strip().splitlines()
+            raise UserError('latexdiff failed: ' + (why[-1] if why else f'exit code {diff.returncode}')[:300])
+        job = f'{JOB}-changes'
+        (out / f'{job}.tex').write_bytes(diff.stdout)
+        # TeX runs in the main file's folder, as for the document itself, so figures and .bib files are found.
+        rel = Path(os.path.relpath(out, main_dir())).as_posix()
+        engine, _ = effective_engine()
+        cmd = ['latexmk', *([{'pdflatex': '-pdf', 'xelatex': '-xelatex', 'lualatex': '-lualatex'}[engine]] if engine else []),
+               '-f', '-interaction=nonstopmode', '-file-line-error', f'-outdir={rel}', f'-jobname={job}',
+               *(['-shell-escape'] if SHELL_ESCAPE else []), f'{rel}/{job}.tex']
+        group = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' else {'start_new_session': True}
+        proc = subprocess.Popen(cmd, cwd=main_dir(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=TEX_ENV,
+                                **group)
+        try:
+            proc.wait(TIMEOUT)
+        except subprocess.TimeoutExpired:
+            kill_tree(proc)
+            raise UserError(f'compiling the changes took longer than {TIMEOUT} s (see --timeout)')
+        log = out / f'{job}.log'
+        errors = latexlog.parse_log(project.read_text(log), ROOT)[0] if log.exists() else []
+        if not (out / f'{job}.pdf').exists():
+            raise UserError('the marked-up document did not compile' + (f": {errors[0]['message']}" if errors else ''))
+        return {'rev': rev, 'errors': len(errors)}
+    finally:
+        markup_lock.release()
+
+
 # ---------- SyncTeX ----------
 
 _synctex_cache = {'key': None, 'names': {}}
@@ -799,6 +876,7 @@ POST_ROUTES = {
     '/api/fs/rename': fs_rename,
     '/api/fs/delete': fs_delete,
     '/api/fs/upload': fs_upload,
+    '/api/changes-pdf': lambda b: changes_pdf(b.get('rev', '')),
 }
 GIT_OPS = {
     'stage': lambda b: gitapi.stage(ROOT, b.get('paths', []), bool(b.get('all'))),
@@ -911,6 +989,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not complete:
                     return self.send(409, {'error': 'the PDF is still being written'})
                 return self.send(200, (ROOT / 'build' / f'{JOB}.pdf').read_bytes(), 'application/pdf')
+            if u.path == '/api/changes.pdf':
+                pdf = markup_dir() / f'{JOB}-changes.pdf'
+                if not pdf.is_file():
+                    return self.send(404, {'error': 'no PDF of the changes yet'})
+                return self.send(200, pdf.read_bytes(), 'application/pdf')
             if u.path == '/api/export':
                 kind = q.get('kind', 'submission')  # keep existing exports compatible
                 if kind not in ('sources', 'submission'):
