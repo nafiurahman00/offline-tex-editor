@@ -3,6 +3,7 @@ import { $, app, state, project, store, api, setStatus, debounce } from './util.
 import './editor.js';
 import './findbar.js';
 import './complete.js';
+import './mathpreview.js';
 import './files.js';
 import './diffview.js';
 import './compile.js';
@@ -43,7 +44,7 @@ app.showTab = showTab;
 
 // ---------- keeping things fresh ----------
 const afterSave = debounce(() => {
-  app.gitSoon(); app.davSoon(); app.refreshCompletions();
+  app.gitSoon(); app.davSoon(); app.refreshCompletions(); app.refreshMacros();
   if (!$('outlinePane').hidden) app.refreshOutline();
 }, 600);
 app.onSaved = afterSave;

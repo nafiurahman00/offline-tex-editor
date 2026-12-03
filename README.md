@@ -98,6 +98,9 @@ TeX installation, so reports are welcome.
   adds the `\end`), file names in `\input` and `\includegraphics`, and commands, including your own `\newcommand`s,
   `\NewDocumentCommand`s and `\newtheorem`s
 - Ctrl/Cmd+B and Ctrl/Cmd+I put the selection in `\textbf{}` or `\textit{}`, or take it out again
+- A preview of the math at the cursor, drawn under the formula as it will look, with your own `\newcommand` and
+  `\DeclareMathOperator` definitions (by KaTeX, which comes with the editor; switch it off in ⚙). Commands from
+  packages KaTeX does not know are named under the preview
 - Spell check with your browser's dictionary, which skips LaTeX commands (turn it on in ⚙)
 - Files changed by other programs reload automatically; saving over a newer version on disk asks first. Encodings
   (UTF-8 or Latin-1) and line endings (LF or CRLF) are kept as they are
