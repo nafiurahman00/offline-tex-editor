@@ -1012,6 +1012,8 @@ def main(argv=None):
     ap.add_argument('--no-initial-compile', action='store_true')
     ap.add_argument('--grammar', action='store_true',
                     help='enable local grammar and spelling checks (installed package or neighboring offline-grammar-checker checkout)')
+    ap.add_argument('--new', choices=project.TEMPLATES, metavar='TEMPLATE',
+                    help='start a new project in --root from a template: ' + ', '.join(project.TEMPLATES))
     ap.add_argument('--webdav', metavar='URL',
                     help='first get the project from this WebDAV folder (or send it there), and keep the two connected; '
                          '--root is created if needed')
@@ -1019,6 +1021,14 @@ def main(argv=None):
                     help='user name for --webdav; the password is asked for, unless it is in ~/.netrc')
     ap.add_argument('--version', action='version', version=f'%(prog)s {__version__}')
     a = ap.parse_args(argv)
+    if a.new:
+        if a.webdav:
+            ap.error('--new and --webdav go separately: start the project with --new, then connect it in the '
+                     'WebDAV panel')
+        try:
+            print(project.new_project(a.root.resolve(), a.new), flush=True)
+        except (ValueError, OSError) as e:
+            raise SystemExit(f'--new: {e}')
     if a.grammar:
         from .grammar import integration
         with integration():

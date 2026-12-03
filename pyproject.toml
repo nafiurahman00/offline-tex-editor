@@ -37,4 +37,4 @@ packages = ["offline_tex_editor"]
 version = { attr = "offline_tex_editor.__version__" }
 
 [tool.setuptools.package-data]
-offline_tex_editor = ["index.html", "static/*", "vendor/README.md", "vendor/**/*"]
+offline_tex_editor = ["index.html", "static/*", "templates/*", "vendor/README.md", "vendor/**/*"]
