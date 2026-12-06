@@ -30,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse, urlsplit
 
-from . import __version__, gitapi, latexlog, project, webdav
+from . import __version__, ai, gitapi, latexlog, project, webdav
 
 HERE = Path(__file__).resolve().parent
 STATIC = {'static': HERE / 'static', 'vendor': HERE / 'vendor'}
@@ -63,6 +63,7 @@ webdav_lock = threading.Lock()
 fs_lock = threading.Lock()
 proc_state = {'proc': None, 'stop': False, 'force_next': False, 'last_sig': None}
 last_compile = {}
+ai_manager = ai.Manager()
 
 
 class UserError(Exception):
@@ -86,9 +87,12 @@ def reset_compile_state():
 reset_compile_state()
 
 
-def configure(root, main=None, jobname=None, host='127.0.0.1', engine='auto', shell_escape=False, timeout=600):
+def configure(root, main=None, jobname=None, host='127.0.0.1', engine='auto', shell_escape=False, timeout=600,
+              ai_enabled=False, ai_config=None):
     """Set the project and options. Called by main() and by the tests. Raises ValueError for a bad --root/--main."""
-    global ROOT, MAIN, JOB, ENGINE, SHELL_ESCAPE, TIMEOUT, ALLOWED_HOSTS, ANY_HOST
+    global ROOT, MAIN, JOB, ENGINE, SHELL_ESCAPE, TIMEOUT, ALLOWED_HOSTS, ANY_HOST, ai_manager
+    ai_manager.cancel()
+    ai_manager = ai.Manager(ai_enabled, ai_config)
     ROOT = Path(root).resolve()
     if not ROOT.is_dir():
         raise ValueError(f'{root} is not a directory')
@@ -810,7 +814,25 @@ def h_labels(q):
             'commands': project.commands(ROOT, files)}
 
 
+def h_ai_request(b):
+    ai_manager.require_enabled()
+    if not isinstance(b, dict):
+        raise UserError('AI request must be an object')
+    path = ai.string(b.get('path'), 'file name')
+    p = editable(path)
+    if project.skipped(p.relative_to(ROOT)) or not p.is_file():
+        raise UserError('open a project source file first')
+    diagnostics = {'errors': last_compile.get('errors', [])[:20],
+                   'warnings': last_compile.get('warnings', [])[:20],
+                   'log_tail': last_compile.get('log_tail', '')[-12000:],
+                   'engine': last_compile.get('engine'),
+                   'note': 'From the last compile; the source may have changed since then.'}
+    return ai_manager.start(b, diagnostics)
+
+
 GET_ROUTES = {
+    '/api/ai/providers': lambda q: ai_manager.providers(),
+    '/api/ai/status': lambda q: ai_manager.status(q['id']),
     '/api/files': lambda q: dict(zip(('files', 'assets'), project.list_files(ROOT)), dirs=project.list_dirs(ROOT),
                                  root=str(ROOT), main=MAIN),
     '/api/file': h_file,
@@ -832,6 +854,9 @@ GET_ROUTES = {
     '/api/webdav/status': lambda q: webdav.status(ROOT),
 }
 POST_ROUTES = {
+    '/api/ai/providers': lambda b: ai_manager.save(b),
+    '/api/ai/request': h_ai_request,
+    '/api/ai/cancel': lambda b: ai_manager.cancel(ai.string(b.get('id'), 'request id', 80)),
     '/api/file': h_save,
     '/api/compile': h_compile,
     '/api/compile/stop': lambda b: stop_compile(),
@@ -1054,6 +1079,8 @@ def main(argv=None):
     ap.add_argument('--no-initial-compile', action='store_true')
     ap.add_argument('--grammar', action='store_true',
                     help='enable local grammar and spelling checks (installed package or neighboring offline-grammar-checker checkout)')
+    ap.add_argument('--ai', action='store_true', help='enable AI suggestions using local models or installed AI harnesses')
+    ap.add_argument('--ai-config', type=Path, help='AI provider configuration file (default: user configuration directory)')
     ap.add_argument('--webdav', metavar='URL',
                     help='first get the project from this WebDAV folder (or send it there), and keep the two connected; '
                          '--root is created if needed')
@@ -1076,7 +1103,8 @@ def run_editor(a):
         except (webdav.DavError, OSError) as e:
             raise SystemExit(f'WebDAV: {e}')
     try:
-        configure(a.root, a.main, a.jobname, a.host, a.engine, a.shell_escape, a.timeout)
+        configure(a.root, a.main, a.jobname, a.host, a.engine, a.shell_escape, a.timeout,
+                  ai_enabled=a.ai, ai_config=a.ai_config)
     except ValueError as e:
         raise SystemExit(str(e))
     missing = [t for t in ('latexmk', 'synctex') if shutil.which(t) is None]
@@ -1104,6 +1132,7 @@ def run_editor(a):
     except KeyboardInterrupt:
         pass
     finally:
+        ai_manager.cancel()
         proc = proc_state['proc']
         if proc is not None:
             kill_tree(proc)

@@ -4,12 +4,16 @@ A LaTeX editor that runs on your own machine and opens in your browser: edit, re
 preview the PDF side by side or in its own tab, with SyncTeX in both directions.
 
 Fully offline: no accounts, no cloud, no internet connection needed. It runs as a small server on your computer,
-and goes online only when you sync with GitHub or share the project with your team through a WebDAV folder.
+and goes online only when you sync with GitHub, share the project through WebDAV, or explicitly use an optional
+cloud AI harness. Local AI models can run offline too.
 
 ![The editor with LaTeX source on the left and the compiled PDF on the right](https://offline-tex-editor.github.io/assets/editor.jpg)
 
 ## Highlights
 
+- **Optional AI assistance.** Connect a local model, Claude Code, Codex, or another installed harness to rewrite
+  selected text, explain LaTeX, or suggest fixes for compile errors. Review suggestions before applying them;
+  changes stay unsaved and can be undone. See [AI assistance](#ai-assistance)
 - **Work on a paper as a team, over WebDAV.** Share a project through a folder on Nextcloud, ownCloud or a NAS.
   Everyone edits their own copy, offline, and presses **Sync**: edits to the same file are merged, and nothing on the
   server is overwritten by accident. See [Sharing a project over WebDAV](#sharing-a-project-over-webdav)
@@ -273,6 +277,8 @@ TeX installation, so reports are welcome.
 | `--open` | off | open the editor in your browser |
 | `--no-initial-compile` | off | skip the compile at start-up |
 | `--grammar` | off | turn on the optional [grammar checker](#grammar-checker), installed separately |
+| `--ai` | off | enable [AI assistance](#ai-assistance) with local models or installed harnesses |
+| `--ai-config FILE` | user configuration directory | file for saved AI connections; used with `--ai` |
 | `--webdav URL` | | get the project from this WebDAV folder first (or send it there), and stay connected to it |
 | `--webdav-user NAME` | | user name for `--webdav`; the password is asked for, unless it is in `~/.netrc` |
 | `--version` | | print the version |
@@ -359,6 +365,74 @@ checks, install Java and run `python -m offline_grammar_checker.setup` once: it 
 [Integrating Offline Grammar Checker](https://github.com/offline-tex-editor/offline-tex-editor/blob/main/docs/grammar-integration.md)
 covers the setup with pipx, Windows, updating, and troubleshooting.
 
+## AI assistance
+
+AI is optional and disabled by default. Start the editor with:
+
+```bash
+offline-tex-editor --root path/to/your/project --ai --open
+```
+
+Open **AI** in the sidebar. Choose a connection and press **Configure**, or **Add connection** to keep several
+models or harnesses available:
+
+- **Ollama:** start Ollama and download a model separately. Use `http://127.0.0.1:11434` as the server address
+  and enter the installed model's exact name.
+- **LM Studio / local OpenAI-compatible server:** start the local server and load a model. Use its API base
+  address, for example `http://127.0.0.1:1234/v1`, and its model identifier. This connection speaks the Chat
+  Completions protocol to a local server; it does not require an OpenAI account. For a server that requires a
+  token, enter the name of an environment variable containing that token, then start the editor with that variable set.
+- **Claude Code or Codex:** install a recent CLI and sign in in a terminal first (`claude auth login` or
+  `codex login`). The executable must be on the editor server's `PATH`. The editor invokes the CLI and uses its
+  existing login; it does not collect subscription credentials or use a separate provider API key. Whether access
+  is included, and how usage is charged or limited, depends on your CLI account and plan. Leave Model blank to
+  use the CLI's default, or enter a model your account supports.
+- **Custom harness command:** enter a JSON argument array, for example `["my-assistant", "--print"]`. The command
+  must read the full prompt from stdin and write only its final answer to stdout. Use an absolute executable path
+  if it is not on `PATH`. Shell syntax, pipes and environment-variable expansion are not interpreted. Configure
+  the harness's own model, login, tools and sandbox outside the editor.
+
+Select text and choose **Rewrite selection**, optionally adding an instruction such as “make this more concise”.
+**Custom edit** follows your instruction on the selection, or on the whole file when nothing is selected.
+**Explain** returns an explanation of the selection or file. **Fix errors / warnings** sends the target, the open file
+as context when a selection is used, and diagnostics from the last compile. Press **Fix with AI** beside any
+compile error or warning to open its source file and request a suggested fix using the selected AI connection.
+For diagnostics without a project source file, the request uses the open file. Review the changes in the editor
+and accept, decline, or modify them. The diagnostics may refer to an older
+version of your source; recompile first when needed. Errors caused by packages or other files may require manual changes.
+
+Requests include unsaved text. Rewrite and custom edit send only their target and your instruction; explanation
+also includes the latest compile diagnostics. The panel shows the scope before you generate. Requests are limited
+to 200,000 characters each for the target and file context; use a smaller selection for large files.
+No AI request is made automatically when you open, edit, save or compile a file.
+
+Review only the changed text directly in the editor: removed words are red and new words appear in green
+at their insertion point. Unchanged text appears once.
+Choose **Accept** to apply it, **Decline** to leave your source alone, or **Modify** to edit the suggested replacement
+and preview the updated diff before accepting. Explanations appear in the AI panel.
+Accepting replaces only the captured selection or file in one undo step, without saving or compiling. If you changed
+the source or switched files, applying is refused until the original file and text match again; generate a fresh
+suggestion for newer edits. **Cancel** discards an in-flight response and stops
+a running CLI; a local HTTP model server may continue its inference. Each connection has a timeout (180 seconds
+by default, configurable up to 600).
+
+Connections are saved outside the LaTeX project in `$XDG_CONFIG_HOME/offline-tex-editor/ai.json`, or
+`~/.config/offline-tex-editor/ai.json` by default (`%APPDATA%/offline-tex-editor/ai.json` on Windows).
+`--ai-config FILE` selects another location. The editor never reads or stores CLI login credentials. Profiles contain
+connection details and command arguments; use the token environment-variable field rather than embedding secrets in arguments.
+The CLI or model server may have its own logging and retention settings.
+
+The editor contacts HTTP models only on `localhost`, `127.0.0.1` or `::1`, without proxies or redirects. The local
+server determines whether the model itself runs locally. Cloud harnesses send the supplied text to their provider.
+Built-in Claude Code runs with tools disabled; Codex runs with a read-only sandbox and user configuration disabled.
+Both run in a temporary working directory rather than your project. Custom commands run with your user permissions:
+add only harnesses you trust and configure their permissions yourself.
+
+Provider protocol references: [Ollama chat](https://docs.ollama.com/api/chat),
+[LM Studio Chat Completions](https://lmstudio.ai/docs/developer/openai-compat/chat-completions),
+[Claude Code CLI](https://code.claude.com/docs/en/cli-reference), and
+[Codex non-interactive mode](https://developers.openai.com/codex/noninteractive).
+
 ## View options
 
 Use the **View** selector above the document to choose:
@@ -394,7 +468,8 @@ opening a source file, double-clicking the PDF, or showing an edit conflict reve
 The editor is meant for one person on their own machine. It has no login, so:
 
 - **Keep the default `--host 127.0.0.1`.** The Git panel can push with your credentials and the WebDAV panel can
-  sync with your password, and anyone who can reach the port can use them. Binding to another address prints a warning; put something with authentication in front of
+  sync with your password; with `--ai`, the AI panel can run configured harnesses. Anyone who can reach the port can
+  use them. Binding to another address prints a warning; put something with authentication in front of
   it if you need remote access.
 - File operations stay inside the project folder, never touch `.git/` or `build/`, and only open or create
   editable source types (`.tex .bib .sty .cls .bst .md .txt .csv .py .sh` and a few more). Uploads are limited to

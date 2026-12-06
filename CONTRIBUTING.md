@@ -24,7 +24,8 @@ These keep the editor easy to install and audit:
 - **No build step** for the front end: `index.html`, `static/app.css` and the ES modules in `static/` are served as
   they are. No inline scripts (the page's Content-Security-Policy forbids them).
 - **Fully offline.** No CDN, fonts, analytics or any other network access from the page (the server reaches the
-  network only for git remotes and the WebDAV folder the user connects). Third-party code goes in
+  network only for git remotes, the WebDAV folder the user connects, and AI explicitly enabled with `--ai`).
+  AI connections must remain opt-in; no automatic requests on editing or compiling. Third-party code goes in
   `offline_tex_editor/vendor/`, unmodified, with its license, version and SHA-256 recorded in
   [vendor/README.md](offline_tex_editor/vendor/README.md).
 - **Local and single-user.** Keep the request checks in `Handler.refused()`, the path checks in `safe()`,
@@ -39,6 +40,11 @@ These keep the editor easy to install and audit:
 python3 -m unittest discover -s tests -v
 node --test tests/*.test.mjs
 ```
+
+`node tests/ai.browser.cjs` uses Playwright and Chromium to check AI connection setup, selection rewrites,
+inline diff review, accept/decline/modify, partial selections, undo, stale suggestions, compile-error requests and cancellation. It runs a fake local model;
+no provider account or real inference is needed. Set `CHROMIUM_PATH` for an existing Chromium executable or
+`AI_TEST_PORT` to change the editor test port (8993 by default).
 
 The optional `tests/selection.browser.cjs` test uses Playwright and Chromium to check multi-file selection,
 downloads, and deletion against a disposable project. With Playwright installed, run
@@ -70,6 +76,7 @@ Layout:
 - `offline_tex_editor/server.py`: HTTP server, JSON API, compiling, SyncTeX, file operations
 - `offline_tex_editor/project.py`: reading the sources (main document, outline, labels, bibliography, search)
 - `offline_tex_editor/latexlog.py`: LaTeX, BibTeX and biber logs, and the error hints
+- `offline_tex_editor/ai.py`: optional local HTTP and CLI AI transports, user connection profiles and request lifecycle
 - `offline_tex_editor/gitapi.py`: git operations (argument lists only, no shell; paths confined to the repository)
 - `offline_tex_editor/webdav.py`: WebDAV sync (an HTTP client from the standard library; paths from the server
   confined to the project). Its docstring explains how a sync decides what to do with each file
