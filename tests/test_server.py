@@ -1292,7 +1292,7 @@ class NewProject(unittest.TestCase):
     def test_every_template_starts_a_project(self):
         with tempfile.TemporaryDirectory() as d:
             for name in project.TEMPLATES:
-                root = Path(d) / name / 'paper'   # created, with its parents
+                root = Path(d).resolve() / name / 'paper'   # created, with its parents; resolved, as --root is
                 self.assertIn(f'the {name} template', project.new_project(root, name))
                 self.assertEqual(project.resolve_main(root), 'main.tex')
                 text = (root / 'main.tex').read_text(encoding='utf-8')
@@ -1301,7 +1301,7 @@ class NewProject(unittest.TestCase):
 
     def test_never_overwrites(self):
         with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
+            root = Path(d).resolve()
             write(root, {'notes/draft.tex': '\\documentclass{article}\n'})
             with self.assertRaisesRegex(ValueError, 'already has a LaTeX document'):
                 project.new_project(root, 'article')
@@ -1339,7 +1339,7 @@ class NewProject(unittest.TestCase):
 
     @unittest.skipUnless(HAVE['latexmk'], 'latexmk not installed')
     def test_templates_compile(self):
-        """Templates whose class is installed (article and beamer come with every TeX Live)."""
+        """Templates whose class is installed. A class installed without a package it needs is skipped."""
         classes = {'article': 'article', 'acm': 'acmart', 'ieee': 'IEEEtran', 'lncs': 'llncs',
                    'elsevier': 'elsarticle', 'beamer': 'beamer'}
         with tempfile.TemporaryDirectory() as d:
@@ -1352,7 +1352,13 @@ class NewProject(unittest.TestCase):
                     project.new_project(root, name)
                     p = subprocess.run(['latexmk', '-pdf', '-interaction=nonstopmode', '-halt-on-error', 'main.tex'],
                                        cwd=root, capture_output=True, text=True, timeout=300)
-                    self.assertEqual(p.returncode, 0, (root / 'main.log').read_text(errors='replace')[-2000:])
+                    log = (root / 'main.log').read_text(errors='replace')
+                    # A class can be installed without the packages it needs (beamer without pgf, acmart without
+                    # balance): that is an incomplete TeX installation, not a problem with the template.
+                    missing = re.search(r"! LaTeX Error: File `([^']+)' not found", log)
+                    if p.returncode and missing:
+                        self.skipTest(f'{cls} is installed without {missing.group(1)}')
+                    self.assertEqual(p.returncode, 0, log[-2000:])
                     self.assertNotIn('undefined', (root / 'main.log').read_text(errors='replace'))
 
 
