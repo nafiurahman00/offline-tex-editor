@@ -350,6 +350,10 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
                box-shadow: var(--shadow); font-size: 15px; }
 .mathPreview .katex-display { margin: 0; }
 .mathErr { color: var(--err); font: 12px system-ui, sans-serif; margin-top: 4px; white-space: normal; }
+
+/* Dark PDF pages: invert the colours, then turn the hues back so blue links and red text keep their colour. */
+#pdf.dark .page { background: #1a1a1a; }
+#pdf.dark .page canvas { filter: invert(.9) hue-rotate(180deg); }
 .mark { position: absolute; left: 0; right: 0; height: 18px; background: var(--hl); pointer-events: none; transition: opacity 1.2s; z-index: 3; }
 #pdfEmpty { color: var(--muted); padding: 40px; text-align: center; }
 #pdfFind { position: absolute; top: 8px; right: 20px; z-index: 6; display: flex; gap: 4px; align-items: center; padding: 4px;

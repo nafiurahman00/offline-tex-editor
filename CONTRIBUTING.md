@@ -66,6 +66,16 @@ fonts, the project's own macros (also after a save), unknown commands named unde
 stopped while the editor keeps working, `\href` not trusted, and no preview outside math or when it is switched off.
 It requires Playwright and Chromium; set `MATH_TEST_PORT` to change its test port (8999 by default).
 
+`node tests/pastetable.browser.cjs` pastes copied tables: a spreadsheet range becomes a `tabular` (escaping, empty
+cells, Unicode) and compiles, Ctrl/Cmd+Z gives the plain text, merged or irregular tables and code are pasted as
+text, and the copied HTML is never run or loaded. It requires Playwright, Chromium and `latexmk`; set
+`TABLE_TEST_PORT` to change its test port (8997 by default).
+
+`node tests/darkpdf.browser.cjs` checks dark PDF pages: off by default, text selection, PDF find and SyncTeX both
+ways on dark pages, the setting kept across recompiles and reloads, and a downloaded PDF identical to the compiled
+one. It requires Playwright, Chromium, `pdflatex` and `synctex`; set `DARK_TEST_PORT` to change its test port (8995
+by default).
+
 The Python tests start the real server on a free port against temporary projects; `tests/test_webdav.py` also runs
 a small WebDAV server of its own. Tests that need `git`, `latexmk`/`synctex`, `xelatex`, `biber` or `texcount` are
 skipped when those are missing; CI installs them all.
