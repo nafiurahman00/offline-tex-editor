@@ -61,6 +61,11 @@ set `DOWNLOAD_TEST_PORT` to change its test port (8991 by default).
 With the optional companion installed or in a neighboring checkout, set `DOWNLOAD_TEST_GRAMMAR=1` to check
 grammar suggestions and downloads together.
 
+`node tests/pastetable.browser.cjs` pastes copied tables: a spreadsheet range becomes a `tabular` (escaping, empty
+cells, Unicode) and compiles, Ctrl/Cmd+Z gives the plain text, merged or irregular tables and code are pasted as
+text, and the copied HTML is never run or loaded. It requires Playwright, Chromium and `latexmk`; set
+`TABLE_TEST_PORT` to change its test port (8997 by default).
+
 `node tests/darkpdf.browser.cjs` checks dark PDF pages: off by default, text selection, PDF find and SyncTeX both
 ways on dark pages, the setting kept across recompiles and reloads, and a downloaded PDF identical to the compiled
 one. It requires Playwright, Chromium, `pdflatex` and `synctex`; set `DARK_TEST_PORT` to change its test port (8995
