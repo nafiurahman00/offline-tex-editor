@@ -4,6 +4,7 @@ import { $, el, app, state, project, store, pkey, api, post, setStatus, dirOf, b
 import { rangeBetween, topmost, forDeleting, deletionReport, renameSelection, stillSelected } from './selection.js';
 import { currentFolder, followRename, stillListed } from './folders.js';
 import { figureFolder, pastedName, texSafeName, includeGraphics } from './paths.js';
+import { tableShape, tableRows, tabular, usesBooktabs } from './table.js';
 
 const IMAGE = /\.(png|jpe?g|gif|svg|webp|bmp)$/i;
 const fileIcon = p => icon(IMAGE.test(p) ? 'image' : /\.bib$/i.test(p) ? 'bib' : /\.(tex|ltx|sty|cls)$/i.test(p) ? 'tex' : 'file');
@@ -304,10 +305,29 @@ async function insertImages(files, pos, pasted) {
   if (why || path !== state.current) setStatus(`added ${added.length} file${added.length > 1 ? 's' : ''} and put \\includegraphics in ${path}${why}`, 'ok');
   if (path === state.current) app.cm.focus();
 }
+// ---------- tables pasted into the editor ----------
+// Cells copied from a spreadsheet or a web page go in as a tabular. The text is pasted first, so that Ctrl/Cmd+Z
+// once brings back the plain text.
+function pasteTable(cm, text, rows) {
+  const doc = cm.getDoc(), from = doc.getCursor('from');
+  doc.replaceSelection(text, null, 'paste');
+  doc.changeGeneration(true);
+  const to = doc.getCursor(), line = doc.getLine(from.line);
+  const before = line.slice(0, from.ch).trim() ? '\n' : '', after = doc.getLine(to.line).slice(to.ch).trim() ? '\n' : '';
+  const sources = [doc.getValue(), app.docOf(project.main)?.getValue() || ''];
+  doc.replaceRange(before + tabular(rows, sources.some(usesBooktabs)) + after, from, to, 'table');
+  setStatus(`pasted a table of ${rows.length} rows and ${rows[0].length} columns (Ctrl/Cmd+Z for the plain text)`, 'ok');
+}
+
 app.cm.on('paste', (cm, e) => {
   const d = e.clipboardData;
+  if (!texOpen() || !d) return;
+  const text = d.getData('text/plain'), html = d.getData('text/html');
+  // Parsed apart from the page (DOMParser), so the copied HTML runs nothing and loads nothing.
+  const rows = text && /<table[\s>]/i.test(html) ? tableRows(text, tableShape(new DOMParser().parseFromString(html, 'text/html'))) : null;
+  if (rows) { e.preventDefault(); pasteTable(cm, text, rows); return; }
   // Copied text often comes with a picture of itself (from word processors and web pages); then paste the text.
-  if (!texOpen() || !d || d.getData('text/plain')) return;
+  if (text) return;
   const files = [...d.files].filter(f => f.type === 'image/png' || f.type === 'image/jpeg');
   if (!files.length) return;
   e.preventDefault();
