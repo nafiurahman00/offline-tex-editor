@@ -345,7 +345,7 @@ def settings_view():
     return {'main': MAIN, 'job': JOB, 'draft': settings['draft'], 'only': settings['only'], 'engine': engine,
             'engine_source': source, 'shell_escape': SHELL_ESCAPE, 'timeout': TIMEOUT,
             'roots': project.find_roots(ROOT, list_files()), 'includes': includes,
-            'tools': {t: shutil.which(t) is not None for t in ('latexmk', 'synctex', 'texcount', 'git', 'biber')}}
+            'tools': {t: shutil.which(t) is not None for t in ('latexmk', 'synctex', 'texcount', 'git', 'biber', 'latexdiff')}}
 
 
 def set_main(rel):

@@ -2,7 +2,8 @@
 
     python3 -m unittest discover -s tests -v
 
-Tests that need git, latexmk, synctex, xelatex, biber or texcount are skipped when the tool is not on PATH.
+Tests that need git, latexmk, synctex, xelatex, biber, texcount or latexdiff are skipped when the tool is not on
+PATH.
 """
 import base64
 import http.client

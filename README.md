@@ -80,7 +80,8 @@ found, pip put it in a folder that is not on your PATH (pip prints a warning nam
   `sudo apt install latexmk texlive-latex-recommended`; macOS: MacTeX). With MiKTeX on Windows, `latexmk` also
   needs Perl.
 - Optional: `git` for the Git panel (and for merging teammates' changes over WebDAV), `biber` for biblatex,
-  `texcount` for the word count, and the [grammar checker](#grammar-checker) (with Java for its fuller engine)
+  `texcount` for the word count, `latexdiff` for the PDF of changes since a commit, and the
+  [grammar checker](#grammar-checker) (with Java for its fuller engine)
 - A browser from 2024 or later
 
 Developed and tested on Linux. It is expected to work on macOS; on Windows it has not yet been tried with a real
