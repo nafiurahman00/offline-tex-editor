@@ -359,6 +359,13 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
 .checkGroup li.info::marker { color: var(--muted); content: '· '; }
 .checkGroup li button.link { display: block; padding: 0; border: 0; background: none; color: var(--info); font: 12px ui-monospace, monospace; cursor: pointer; text-align: left; }
 
+/* The preview of the math at the cursor, under the formula in the editor */
+.mathPreview { position: absolute; z-index: 5; max-width: min(640px, 90%); overflow-x: auto; padding: 6px 12px;
+               background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 6px;
+               box-shadow: var(--shadow); font-size: 15px; }
+.mathPreview .katex-display { margin: 0; }
+.mathErr { color: var(--err); font: 12px system-ui, sans-serif; margin-top: 4px; white-space: normal; }
+
 /* Dark PDF pages: invert the colours, then turn the hues back so blue links and red text keep their colour. */
 #pdf.dark .page { background: #1a1a1a; }
 #pdf.dark .page canvas { filter: invert(.9) hue-rotate(180deg); }

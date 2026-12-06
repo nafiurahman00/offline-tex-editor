@@ -390,6 +390,39 @@ def commands(root, files):
     return list(out.values())
 
 
+MACRO = re.compile(r'\\(?:(?:re|provide)?newcommand|DeclareRobustCommand)\*?\s*\{?\s*(?P<cmd>\\[A-Za-z]+)\s*\}?'
+                   r'\s*(?:\[\d\])?\s*(?P<opt>\[)?'
+                   r'|\\DeclareMathOperator(?P<star>\*?)\s*\{?\s*(?P<op>\\[A-Za-z]+)\s*\}?\s*\{'
+                   r'|\\def\s*(?P<def>\\[A-Za-z]+)\s*(?:#\d)*\s*\{')
+
+
+def math_macros(root, files):
+    """The project's own macros, for previewing math: {'\\R': '\\mathbb{R}', ...}, with #1 and so on for arguments.
+    \\DeclareMathOperator becomes \\operatorname. Commands with an optional argument are left out: a preview cannot
+    give them one."""
+    out = {}
+    for rel in files:
+        if not rel.endswith(('.tex', '.sty')):
+            continue
+        try:
+            text = '\n'.join(strip_comment(line) for line in read_text(root / rel).splitlines())
+        except OSError:
+            continue
+        for m in MACRO.finditer(text):
+            if m['cmd']:
+                j = m.end()
+                while j < len(text) and text[j].isspace():
+                    j += 1
+                if m['opt'] or j >= len(text) or text[j] != '{':
+                    continue
+                out.setdefault(m['cmd'], braced(text, j + 1))
+            elif m['op']:
+                out.setdefault(m['op'], f"\\operatorname{m['star']}{{{braced(text, m.end())}}}")
+            else:
+                out.setdefault(m['def'], braced(text, m.end()))
+    return out
+
+
 BIBENTRY = re.compile(r'@\s*(\w+)\s*[{(]\s*([^,\s{}()]+)\s*,')
 
 
