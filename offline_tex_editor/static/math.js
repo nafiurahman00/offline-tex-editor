@@ -8,6 +8,12 @@ const MATH_ENVS = {
   'eqnarray*': 'aligned', gather: 'gathered', 'gather*': 'gathered', multline: 'gathered', 'multline*': 'gathered',
   alignat: 'alignedat', 'alignat*': 'alignedat',
 };
+// How KaTeX draws a preview. trust: false keeps \href, \url, \includegraphics and \htmlClass from doing anything;
+// maxExpand stops a macro that expands forever, such as \def\a{\a\a}; maxSize caps \rule and spacing sizes (em).
+// Errors are drawn in red instead of thrown, so a formula that cannot be previewed never stops the editor.
+export const KATEX_OPTIONS = Object.freeze({ throwOnError: false, errorColor: '#cc0000', trust: false, maxExpand: 1000,
+                                            maxSize: 50, strict: 'ignore' });
+
 const VERBATIM = new Set(['verbatim', 'verbatim*', 'Verbatim', 'lstlisting', 'minted', 'comment']);
 
 // Index just past `close` from i on, skipping escaped characters and comments, or -1 before `end`.

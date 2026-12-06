@@ -1,10 +1,10 @@
 // A preview of the math at the cursor, drawn under it by KaTeX (vendor/katex), which is loaded the first time it is
 // needed. The project's own \newcommand and \DeclareMathOperator definitions are used.
 import { $, el, app, state, store, api, debounce } from './util.js';
-import { mathAt, katexSource } from './math.js';
+import { mathAt, katexSource, KATEX_OPTIONS } from './math.js';
 
 const cm = app.cm;
-const ERROR = '#cc0000';
+const ERROR = KATEX_OPTIONS.errorColor;
 let loading = null, macros = null, box = null, serial = 0;
 
 function loadKatex() {
@@ -30,10 +30,14 @@ const update = debounce(async () => {
   let katex, defs;
   try { [katex, defs] = await Promise.all([loadKatex(), loadMacros()]); } catch { return hide(); }
   if (run !== serial || doc !== cm.getDoc() || doc.getValue() !== text) return;   // a newer update follows
-  const out = el('div', { className: 'mathPreview', role: 'status' });
+  const out = el('div', { className: 'mathPreview', role: 'status',
+                          title: 'Drawn by KaTeX: the compiled PDF may look different' });
   // A copy of the macros: \gdef in a formula would otherwise change them for the next one.
-  katex.render(katexSource(m), out, { displayMode: m.display, throwOnError: false, errorColor: ERROR, macros: { ...defs },
-                                      maxExpand: 1000, strict: 'ignore', trust: false });
+  try {
+    katex.render(katexSource(m), out, { ...KATEX_OPTIONS, displayMode: m.display, macros: { ...defs } });
+  } catch (e) {   // KaTeX throws only on its own bugs or a bad option; keep the editor going regardless
+    out.replaceChildren(el('div', { className: 'mathErr' }, `Cannot preview: ${e.message}`));
+  }
   // KaTeX draws a command it does not know in the error colour; a syntax error replaces the whole formula.
   const unknown = [...new Set([...out.querySelectorAll(`mstyle[mathcolor="${ERROR}"] mtext`)].map(e => e.textContent))];
   const err = out.querySelector('.katex-error')?.title.replace(/^KaTeX parse error: /, '');
@@ -50,4 +54,5 @@ cm.on('swapDoc', hide);
 $('mathChk').checked = store.get('mathPreview', true);
 $('mathChk').onchange = () => { store.set('mathPreview', $('mathChk').checked); update(); };
 
-Object.assign(app, { refreshMacros: () => { macros = null; } });
+// After a save: read the macros again, and redraw the formula at the cursor with them.
+Object.assign(app, { refreshMacros: () => { macros = null; update(); } });

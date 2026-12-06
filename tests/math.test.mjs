@@ -1,7 +1,7 @@
 // Tests for finding the math at the cursor (offline_tex_editor/static/math.js). Run with: node --test tests/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mathAt, katexSource } from '../offline_tex_editor/static/math.js';
+import { mathAt, katexSource, KATEX_OPTIONS } from '../offline_tex_editor/static/math.js';
 
 // The math at the | in the text, as [tex, display, env], or null.
 function at(marked) {
@@ -50,4 +50,12 @@ test('the source KaTeX draws', () => {
   assert.equal(katexSource({ tex: '{2} a &= b & c &= d', env: 'alignat*' }), '\\begin{alignedat}{2} a &= b & c &= d\\end{alignedat}');
   assert.equal(katexSource({ tex: 'x \\\\ y', env: 'gather' }), '\\begin{gathered}x \\\\ y\\end{gathered}');
   assert.equal(katexSource({ tex: '\\notag x \\notagged', env: null }), 'x \\notagged');
+});
+
+test('KaTeX runs untrusted, with macro expansion and sizes bounded, and never throws', () => {
+  assert.equal(KATEX_OPTIONS.trust, false);
+  assert.equal(KATEX_OPTIONS.throwOnError, false);
+  assert.ok(Number.isFinite(KATEX_OPTIONS.maxExpand) && KATEX_OPTIONS.maxExpand <= 1000);
+  assert.ok(Number.isFinite(KATEX_OPTIONS.maxSize));
+  assert.ok(Object.isFrozen(KATEX_OPTIONS));
 });
