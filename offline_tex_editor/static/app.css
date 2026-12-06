@@ -329,6 +329,8 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
 .checkGroup li.ok::marker { color: var(--ok); content: '✓ '; }
 .checkGroup li.warn::marker { color: var(--warn); content: '! '; }
 .checkGroup li.err::marker { color: var(--err); content: '✗ '; }
+.checkGroup li.review::marker { color: var(--info); content: '? '; }
+.checkGroup li.info::marker { color: var(--muted); content: '· '; }
 .checkGroup li button.link { display: block; padding: 0; border: 0; background: none; color: var(--info); font: 12px ui-monospace, monospace; cursor: pointer; text-align: left; }
 .mark { position: absolute; left: 0; right: 0; height: 18px; background: var(--hl); pointer-events: none; transition: opacity 1.2s; z-index: 3; }
 #pdfEmpty { color: var(--muted); padding: 40px; text-align: center; }

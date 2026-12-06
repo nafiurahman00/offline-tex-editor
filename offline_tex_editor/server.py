@@ -486,13 +486,13 @@ ACKS = re.compile(r'\\(?:sub)*section\*?\s*\{\s*acknowledge?ments?\s*\}|\\paragr
 def submission_check():
     """Things to look at before submitting, from the saved sources and the last compile."""
     log = ROOT / 'build' / f'{JOB}.log'
-    tex = [r for r in compile_inputs() if r.endswith(('.tex', '.ltx'))]
+    inputs = compile_inputs()   # the .tex files the last compile read, and its .bib databases
+    newest = max((p.stat().st_mtime for r in inputs for p in [ROOT / r] if p.exists()), default=0)
     found = {'todo': [], 'self_cite': [], 'link': [], 'acks': []}
-    newest = 0
-    for rel in tex:
-        p = ROOT / rel
-        newest = max(newest, p.stat().st_mtime)
-        for n, raw in enumerate(project.read_text(p).splitlines(), 1):
+    for rel in inputs:
+        if not rel.endswith(('.tex', '.ltx')) or not (ROOT / rel).exists():
+            continue
+        for n, raw in enumerate(project.read_text(ROOT / rel).splitlines(), 1):
             line = project.strip_comment(raw)
             for kind, rx in (('todo', TODO), ('self_cite', SELF_CITE), ('link', PERSONAL_LINK), ('acks', ACKS)):
                 m = rx.search(line)

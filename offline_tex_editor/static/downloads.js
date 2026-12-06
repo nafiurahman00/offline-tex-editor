@@ -62,15 +62,16 @@ async function runCheck() {
     if (r.undefined_refs.length) refs.push(['err', `Undefined \\ref labels: ${r.undefined_refs.join(', ')}`]);
     if (r.undefined_cites.length) refs.push(['err', `Citations not found in the bibliography: ${r.undefined_cites.join(', ')}`]);
     if (!refs.length && r.compiled) refs.push(['ok', 'Every reference and citation was found.']);
+    // Venues count pages differently (appendices, references, cover pages), so the page limit is for checking by hand.
     const pages = [];
     if (pdf) {
       const body = pdf.refsPage || pdf.pages;
-      pages.push(['ok', pdf.refsPage ? `${plural(pdf.pages, 'page')}; the references start on page ${pdf.refsPage}.`
-                                     : `${plural(pdf.pages, 'page')} (no References heading found).`]);
-      if (limit && body > limit + 1) pages.push(['err', `Over the page limit: the text runs to page ${body}, and ${limit} are allowed.`]);
-      else if (limit && body === limit + 1 && pdf.refsPage) pages.push(['warn', `The references start on page ${body}: fine if the text before them ends on page ${limit}.`]);
-      else if (limit && body > limit) pages.push(['err', `${plural(body, 'page')}, and ${limit} are allowed.`]);
-      else if (limit) pages.push(['ok', `Within the limit of ${plural(limit, 'page')}.`]);
+      pages.push(['info', pdf.refsPage ? `${plural(pdf.pages, 'page')}; the references seem to start on page ${pdf.refsPage}.`
+                                       : `${plural(pdf.pages, 'page')} (no References heading found).`]);
+      if (limit && body > limit + 1) pages.push(['review', `Check: the text seems to run to page ${body}, and the limit you set is ${limit}.`]);
+      else if (limit && body === limit + 1 && pdf.refsPage) pages.push(['review', `Check: the references start on page ${body}, which is fine if the text before them ends on page ${limit}.`]);
+      else if (limit && body > limit) pages.push(['review', `Check: ${plural(body, 'page')}, and the limit you set is ${limit}.`]);
+      else if (limit) pages.push(['info', `Within the limit of ${plural(limit, 'page')} you set, as far as the References heading shows.`]);
     } else pages.push(['warn', 'No PDF to check yet.']);
     const layout = r.overfull.length
       ? [['warn', `${plural(r.overfull.length, 'line')} stick${r.overfull.length === 1 ? 's' : ''} out into the margin; the widest by ${r.overfull[0].pt.toFixed(1)}pt:`,
@@ -78,20 +79,23 @@ async function runCheck() {
       : r.compiled ? [['ok', 'No lines stick out into the margin.']] : [];
     const notes = r.todo.length ? [['warn', `${plural(r.todo.length, 'note')} left in the text (TODO, \\todo, …):`, r.todo]]
                                 : [['ok', 'No TODO notes left in the text.']];
-    const groups = [['Compile', compile], ['References', refs], ['Pages', pages], ['Layout', layout], ['Notes', notes]];
+    const groups = [['Compile', compile], ['References', refs], ['Page limit (to check by hand)', pages], ['Layout', layout], ['Notes', notes]];
     if (blind) {
       const acmAnon = r.doc_class === 'acmart' && r.anonymous;   // acmart's anonymous option hides acks itself
       const acks = r.acks.filter(a => !(acmAnon && /begin/.test(a.text)));
+      // Venues' anonymity rules differ, so each of these is something to look at, not a rule that was broken.
       const anon = [];
-      if (pdf?.author) anon.push(['err', `The PDF's properties name the author: ${pdf.author}. Clear pdfauthor in \\hypersetup, or use the class's anonymous option.`]);
-      if (r.doc_class === 'acmart' && !r.anonymous) anon.push(['warn', 'acmart hides the authors with its anonymous option: \\documentclass[sigconf,review,anonymous]{acmart}.']);
-      if (acks.length) anon.push(['warn', 'Acknowledgements are usually left out of an anonymous submission:', acks]);
-      if (r.self_cite.length) anon.push(['warn', 'Wording that cites your own work as yours (cite it in the third person instead):', r.self_cite]);
-      if (r.link.length) anon.push(['warn', 'Links that may name you (an anonymized copy, such as anonymous.4open.science, avoids that):', r.link]);
-      if (!anon.length) anon.push(['ok', 'Nothing found that gives the authors away. The author list itself is not checked: look at the first page.']);
-      groups.push(['Double-blind review', anon]);
+      if (pdf?.author) anon.push(['review', `Check: the PDF's properties name an author: ${pdf.author}. Clear pdfauthor in \\hypersetup, or use the class's anonymous option.`]);
+      if (r.doc_class === 'acmart' && !r.anonymous) anon.push(['review', 'Check: acmart hides the authors with its anonymous option: \\documentclass[sigconf,review,anonymous]{acmart}.']);
+      if (acks.length) anon.push(['review', 'Check: acknowledgements are usually left out of an anonymous submission:', acks]);
+      if (r.self_cite.length) anon.push(['review', 'Check: wording that cites your own work as yours (in the third person it does not name you):', r.self_cite]);
+      if (r.link.length) anon.push(['review', 'Check: links that may name you (an anonymized copy, such as anonymous.4open.science, does not):', r.link]);
+      if (!anon.length) anon.push(['info', 'Nothing found that gives the authors away. The author list and the text itself are not checked: read the first page.']);
+      groups.push(['Double-blind review (to check by hand)', anon]);
     }
     report(groups.filter(([, items]) => items.length));
+    out.prepend(el('p', { className: 'note' }, 'Hints, not rules: venues and layouts differ, so look at each finding yourself. '
+      + 'Nothing here stops a download.'));
   } finally { $('checkBtn').disabled = false; }
 }
 

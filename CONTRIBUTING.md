@@ -55,6 +55,12 @@ set `DOWNLOAD_TEST_PORT` to change its test port (8991 by default).
 With the optional companion installed or in a neighboring checkout, set `DOWNLOAD_TEST_GRAMMAR=1` to check
 grammar suggestions and downloads together.
 
+`node tests/submitcheck.browser.cjs` checks the Download panel's checks before submitting on a document with an
+undefined reference and citation, a wide line, a TODO, an author in the PDF properties, acknowledgements, a
+self-citation and a GitHub link: each is listed and opens its line, page-limit and double-blind findings are marked
+for review rather than as errors, downloads still work, and the settings are kept. It requires Playwright, Chromium
+and `latexmk`; set `CHECK_TEST_PORT` to change its test port (9001 by default).
+
 The Python tests start the real server on a free port against temporary projects; `tests/test_webdav.py` also runs
 a small WebDAV server of its own. Tests that need `git`, `latexmk`/`synctex`, `xelatex`, `biber` or `texcount` are
 skipped when those are missing; CI installs them all.

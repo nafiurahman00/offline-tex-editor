@@ -136,7 +136,8 @@ TeX installation, so reports are welcome.
   page count against your page limit (it finds the page where the references start). For a double-blind review it
   also looks for what can give the authors away: an author in the PDF's properties, acknowledgements, wording such
   as "our previous work", links to GitHub or GitLab, and acmart without its `anonymous` option. Each finding links to
-  its line
+  its line. These are hints for you to check, not rules: venues count pages and judge anonymity differently, and
+  nothing in the check stops a download
 
 **Compiling**
 - Recompiles on save (can be switched off) or with Ctrl/Cmd+Enter; a Stop button and a time limit for runaway

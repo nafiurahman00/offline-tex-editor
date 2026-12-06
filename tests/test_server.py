@@ -1349,8 +1349,26 @@ class SubmissionCheck(ServerCase):
         self.assertEqual((r['compiled'], r['stale']), (True, False))
         self.assertEqual((r['undefined_refs'], r['undefined_cites']), (['nowhere'], ['ghost', 'knuth']))
         self.assertEqual([(o['file'], o['external']) for o in r['overfull']], [('sections/intro.tex', False)])
-        time.sleep(0.05)
+        later = (self.root / 'build' / 'main.log').stat().st_mtime + 5
         (self.root / 'sections' / 'intro.tex').write_text('Changed.\n')
+        os.utime(self.root / 'sections' / 'intro.tex', (later, later))
+        self.assertTrue(self.get('/api/check')[1]['stale'])
+
+    @unittest.skipUnless(HAVE_TEX, 'latexmk/synctex not installed')
+    def test_references_across_files(self):
+        write(self.root, {
+            'main.tex': '\\documentclass{article}\n\\begin{document}\n\\input{sections/a}\n\\input{sections/b}\n'
+                        '\\bibliographystyle{plain}\n\\bibliography{one,two}\n\\end{document}\n',
+            'sections/a.tex': '\\section{A}\\label{sec:a}\nSee Section~\\ref{sec:b} and \\ref{sec:gone}; \\cite{first}.\n',
+            'sections/b.tex': '\\section{B}\\label{sec:b}\nBack to \\ref{sec:a}; \\cite{second,third}.\n',
+            'one.bib': '@misc{first, title={First}, year={2020}}\n',
+            'two.bib': '@misc{second, title={Second}, year={2021}}\n'})
+        self.compile()
+        r = self.get('/api/check')[1]
+        # Labels and citations found in another file, or in the other .bib, are not reported.
+        self.assertEqual((r['undefined_refs'], r['undefined_cites'], r['stale']), (['sec:gone'], ['third'], False))
+        later = (self.root / 'build' / 'main.log').stat().st_mtime + 5
+        os.utime(self.root / 'two.bib', (later, later))   # a .bib saved after the compile makes it stale too
         self.assertTrue(self.get('/api/check')[1]['stale'])
 
 
