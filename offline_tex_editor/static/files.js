@@ -4,7 +4,7 @@ import { $, el, app, state, project, store, pkey, api, post, setStatus, dirOf, b
 import { rangeBetween, topmost, forDeleting, deletionReport, renameSelection, stillSelected } from './selection.js';
 import { currentFolder, followRename, stillListed } from './folders.js';
 import { figureFolder, pastedName, texSafeName, includeGraphics } from './paths.js';
-import { tableRows, tabular, usesBooktabs } from './table.js';
+import { tableShape, tableRows, tabular, usesBooktabs } from './table.js';
 
 const IMAGE = /\.(png|jpe?g|gif|svg|webp|bmp)$/i;
 const fileIcon = p => icon(IMAGE.test(p) ? 'image' : /\.bib$/i.test(p) ? 'bib' : /\.(tex|ltx|sty|cls)$/i.test(p) ? 'tex' : 'file');
@@ -322,7 +322,9 @@ function pasteTable(cm, text, rows) {
 app.cm.on('paste', (cm, e) => {
   const d = e.clipboardData;
   if (!texOpen() || !d) return;
-  const text = d.getData('text/plain'), rows = tableRows(text, d.getData('text/html'));
+  const text = d.getData('text/plain'), html = d.getData('text/html');
+  // Parsed apart from the page (DOMParser), so the copied HTML runs nothing and loads nothing.
+  const rows = text && /<table[\s>]/i.test(html) ? tableRows(text, tableShape(new DOMParser().parseFromString(html, 'text/html'))) : null;
   if (rows) { e.preventDefault(); pasteTable(cm, text, rows); return; }
   // Copied text often comes with a picture of itself (from word processors and web pages); then paste the text.
   if (text) return;

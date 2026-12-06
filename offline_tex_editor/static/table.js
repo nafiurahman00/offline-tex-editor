@@ -28,13 +28,24 @@ export function parseCells(text) {
   return rows;
 }
 
-// The rows to paste as a table, or null to paste the text as it is. Only a copied table counts (the clipboard also
-// has it as HTML), with at least two columns and the same number of cells in every row.
-export function tableRows(text, html) {
-  if (!text || !/<table[\s>]/i.test(html || '')) return null;
+// The layout of the table in the clipboard's HTML: the number of cells in each row, and whether a cell spans several
+// rows or columns; null unless there is exactly one table. `doc` comes from DOMParser, so the HTML never becomes part
+// of the page, runs no scripts and loads nothing.
+export function tableShape(doc) {
+  const tables = doc.querySelectorAll('table');
+  if (tables.length !== 1) return null;
+  const rows = [...tables[0].rows];
+  return { cells: rows.map(r => r.cells.length), merged: rows.some(r => [...r.cells].some(c => c.colSpan > 1 || c.rowSpan > 1)) };
+}
+
+// The rows to paste as a table, or null to paste the text as it is. Only a copied table counts: one table in the
+// clipboard's HTML (`shape`, from tableShape) with no merged cells, at least two columns, and the same rows and cells
+// as the tab-separated text.
+export function tableRows(text, shape) {
+  if (!text || !shape || shape.merged) return null;
   const rows = parseCells(text);
   const n = rows[0]?.length || 0;
-  if (n < 2 || rows.some(r => r.length !== n)) return null;
+  if (n < 2 || rows.length !== shape.cells.length || rows.some((r, i) => r.length !== n || shape.cells[i] !== n)) return null;
   return rows.map(r => r.map(c => c.replace(/\s+/g, ' ').trim()));
 }
 
