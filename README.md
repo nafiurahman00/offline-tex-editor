@@ -96,7 +96,8 @@ IEEEtran, llncs and elsarticle are in `texlive-publishers`).
   `sudo apt install latexmk texlive-latex-recommended`; macOS: MacTeX). With MiKTeX on Windows, `latexmk` also
   needs Perl.
 - Optional: `git` for the Git panel (and for merging teammates' changes over WebDAV), `biber` for biblatex,
-  `texcount` for the word count, and the [grammar checker](#grammar-checker) (with Java for its fuller engine)
+  `texcount` for the word count, `latexdiff` for the PDF of changes since a commit, and the
+  [grammar checker](#grammar-checker) (with Java for its fuller engine)
 - A browser from 2024 or later
 
 Developed and tested on Linux. It is expected to work on macOS; on Windows it has not yet been tried with a real
@@ -184,6 +185,10 @@ TeX installation, so reports are welcome.
   (create an empty repository on GitHub first); the first Sync then sends your commits there
 - Changed files with diffs, stage/unstage, commit, history. Conflicts are listed and highlighted in the editor;
   mark them resolved, then finish (or abort) the merge or rebase
+- **PDF of changes since a commit**: click a commit in the history (say, the version you submitted), then this button,
+  for a PDF with everything changed since then marked up, as journals ask for with a revised paper. It uses
+  `latexdiff` (it comes with TeX Live; on Debian and Ubuntu, install `latexdiff`) on the saved files and compiles the
+  result in `build/.editor-latexdiff/`, so the document and its PDF are not touched
 - Uses your own git and its credentials; the editor stores nothing. To push to GitHub over https, sign in once
   with the GitHub CLI (`gh auth login`, then `gh auth setup-git`) or set up another credential helper
 

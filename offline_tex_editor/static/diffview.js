@@ -1,11 +1,12 @@
 // The overlay over the editor that shows a git diff, a commit, the source changes in the latest compile, or a file
 // that changed on the WebDAV server.
-import { $, el, app, api } from './util.js';
+import { $, el, app, state, api, post, setStatus } from './util.js';
 
-let diffPath = null, showingChanges = false;
+let diffPath = null, showingChanges = false, commit = null;
 
-function open(title, canOpen) {
+function open(title, canOpen, rev = null) {
   app.showEditor();
+  commit = rev; $('diffPdf').hidden = !rev;
   $('diffTitle').textContent = title; $('diffOpen').hidden = !canOpen;
   $('diffView').hidden = false; $('diffBody').scrollTop = 0;
 }
@@ -35,8 +36,29 @@ export async function showCommit(rev, subject) {
   const r = await api('/api/git/show?rev=' + encodeURIComponent(rev));
   if (!r.ok) return app.gitOut(r.error, 'err');
   diffPath = null; showingChanges = false;
-  renderDiff(r.diff); open(`${rev} ${subject}`, false);
+  renderDiff(r.diff); open(`${rev} ${subject}`, false, rev);
 }
+
+// A PDF with the changes since a commit marked up by latexdiff, compiled from the saved sources and downloaded.
+async function changesPdf() {
+  const rev = commit, b = $('diffPdf'), label = b.textContent;
+  b.disabled = true; b.textContent = 'Marking up the changes…';
+  setStatus(`marking up the changes since ${rev}…`, 'run');
+  try {
+    if (!(await app.saveAll())) return setStatus('no PDF of the changes: an open file could not be saved', 'err');
+    const r = await post('/api/changes-pdf', { rev });
+    if (!r.ok) return setStatus(r.error, 'err');
+    const pdf = await fetch('/api/changes.pdf');
+    if (!pdf.ok) return setStatus('the PDF of the changes is not there', 'err');
+    const url = URL.createObjectURL(await pdf.blob()), name = `${state.settings?.job || 'document'}-changes-since-${rev}.pdf`;
+    el('a', { href: url, download: name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    setStatus(r.errors ? `downloaded ${name}; the marked-up document had ${r.errors} LaTeX error${r.errors > 1 ? 's' : ''}, so check it`
+                       : `downloaded ${name}`, r.errors ? 'err' : 'ok');
+  } catch { setStatus('no PDF of the changes: the editor server is not reachable', 'err'); }
+  finally { b.disabled = false; b.textContent = label; }
+}
+$('diffPdf').onclick = changesPdf;
 
 // Word-level diff of the sources between the last two compiles that differ.
 export async function showChanges() {

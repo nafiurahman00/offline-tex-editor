@@ -2,7 +2,8 @@
 
     python3 -m unittest discover -s tests -v
 
-Tests that need git, latexmk, synctex, xelatex, biber or texcount are skipped when the tool is not on PATH.
+Tests that need git, latexmk, synctex, xelatex, biber, texcount or latexdiff are skipped when the tool is not on
+PATH.
 """
 import base64
 import http.client
@@ -17,6 +18,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 import urllib.parse
 import zipfile
 from pathlib import Path
@@ -1288,6 +1290,87 @@ class MissingLatexmk(ServerCase):
         self.assertFalse(self.get('/api/status')[1]['running'])
 
 
+
+def patch_env(**values):
+    return patch.dict(os.environ, values)
+
+
+# Stands in for latexdiff where it is not installed: the new document, marked so the test can find it.
+FAKE_LATEXDIFF = """#!{python}
+import sys
+old, new = sys.argv[-2:]
+assert sys.argv[1] == '--flatten' and open(old).read()
+sys.stdout.write(open(new).read().replace('\\\\begin{{document}}', '\\\\begin{{document}}\\n% FAKE-DIFF', 1))
+"""
+
+
+@unittest.skipUnless(HAVE['git'] and HAVE['latexmk'], 'git or latexmk not installed')
+class ChangesPdf(ServerCase):
+    """The project is a folder inside the git repository, as it may be."""
+
+    def setUp(self):
+        super().setUp()
+        git = lambda *a: subprocess.run(['git', '-c', 'user.name=T', '-c', 'user.email=t@example.org', *a],
+                                        cwd=self.root.parent, check=True, capture_output=True, text=True).stdout
+        git('init', '-q')
+        git('add', 'project')
+        git('commit', '-q', '-m', 'submitted')
+        self.rev = git('rev-parse', '--short', 'HEAD').strip()
+        self.intro = self.root / 'sections' / 'introduction.tex'
+        self.before = self.intro.read_text()
+        self.intro.write_text(self.before.replace('small project', 'tiny project'))
+
+    def fake_latexdiff(self):
+        bin_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(bin_dir.cleanup)
+        script = Path(bin_dir.name) / 'latexdiff'
+        script.write_text(FAKE_LATEXDIFF.format(python=sys.executable))
+        script.chmod(0o755)
+        path = patch_env(PATH=bin_dir.name + os.pathsep + os.environ['PATH'])
+        path.start()
+        self.addCleanup(path.stop)
+
+    @unittest.skipIf(os.name == 'nt', 'the stand-in latexdiff is a script with a #! line')
+    def test_pdf_of_the_changes_since_a_commit(self):
+        self.fake_latexdiff()
+        self.assertEqual(self.get('/api/changes.pdf')[0], 404)
+        files = self.get('/api/files')[1]['files']
+        code, r, _ = self.post('/api/changes-pdf', {'rev': self.rev})
+        self.assertEqual(code, 200, r)
+        self.assertEqual(r, {'rev': self.rev, 'errors': 0})
+        code, pdf, resp = self.get('/api/changes.pdf')
+        self.assertEqual((code, resp.getheader('Content-Type')), (200, 'application/pdf'))
+        self.assertTrue(pdf.startswith(b'%PDF'))
+        out = self.root / 'build' / '.editor-latexdiff'
+        self.assertEqual((out / 'old' / 'sections' / 'introduction.tex').read_text(), self.before)   # as committed
+        self.assertIn('% FAKE-DIFF', (out / 'main-changes.tex').read_text())
+        self.assertEqual(self.get('/api/files')[1]['files'], files)   # nothing new in the project
+        self.assertFalse((self.root / 'build' / 'main.pdf').exists())  # the document's own PDF is not touched
+
+    @unittest.skipIf(os.name == 'nt', 'the stand-in latexdiff is a script with a #! line')
+    def test_refused(self):
+        self.fake_latexdiff()
+        for rev, why in (('', 'bad revision'), ('HEAD', 'bad revision'), ('--output=x', 'bad revision'),
+                         ('deadbeef', '')):
+            code, r, _ = self.post('/api/changes-pdf', {'rev': rev})
+            self.assertEqual(code, 400, (rev, r))
+            self.assertIn(why, r['error'])
+
+    def test_without_latexdiff(self):
+        with patch_env(PATH=os.pathsep.join(d for d in os.environ['PATH'].split(os.pathsep)
+                                            if not shutil.which('latexdiff', path=d))):
+            code, r, _ = self.post('/api/changes-pdf', {'rev': self.rev})
+        self.assertEqual(code, 400)
+        self.assertIn('latexdiff not found', r['error'])
+
+    @unittest.skipUnless(shutil.which('latexdiff'), 'latexdiff not installed')
+    def test_with_latexdiff(self):
+        code, r, _ = self.post('/api/changes-pdf', {'rev': self.rev})
+        self.assertEqual(code, 200, r)
+        tex = (self.root / 'build' / '.editor-latexdiff' / 'main-changes.tex').read_text()
+        self.assertIn('\\DIFadd', tex)
+        self.assertIn('tiny', tex)
+        self.assertEqual(self.get('/api/changes.pdf')[0], 200)
 
 class MathMacros(ServerCase):
     files = {
