@@ -478,6 +478,46 @@ def changes():
     return {'baseline': True, 'from': prev['time'], 'to': last['time'], 'files': files}
 
 
+# ---------- before submitting ----------
+
+TODO = re.compile(r'\\(?:todo|fixme|hl)(?![A-Za-z])|\b(?:TODO|FIXME|XXX)\b')
+SELF_CITE = re.compile(r'\b(?:our|my)\s+(?:own\s+)?(?:previous|prior|earlier|recent|past)\s+(?:works?|papers?|stud(?:y|ies)'
+                       r'|tools?|approach(?:es)?|results?|publications?)\b|\bwe\s+(?:previously|earlier)\s+(?:showed|shown|'
+                       r'proposed|presented|introduced|reported|developed|described)\b', re.I)
+PERSONAL_LINK = re.compile(r'https?://(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org|huggingface\.co)/[\w.-]+', re.I)
+ACKS = re.compile(r'\\(?:sub)*section\*?\s*\{\s*acknowledge?ments?\s*\}|\\paragraph\*?\s*\{\s*acknowledge?ments?|'
+                  r'\\begin\s*\{(?:acks|acknowledge?ments?)\}|\\acknowledge?ments?(?![A-Za-z])', re.I)
+
+
+def submission_check():
+    """Things to look at before submitting, from the saved sources and the last compile."""
+    log = ROOT / 'build' / f'{JOB}.log'
+    inputs = compile_inputs()   # the .tex files the last compile read, and its .bib databases
+    newest = max((p.stat().st_mtime for r in inputs for p in [ROOT / r] if p.exists()), default=0)
+    found = {'todo': [], 'self_cite': [], 'link': [], 'acks': []}
+    for rel in inputs:
+        if not rel.endswith(('.tex', '.ltx')) or not (ROOT / rel).exists():
+            continue
+        for n, raw in enumerate(project.read_text(ROOT / rel).splitlines(), 1):
+            line = project.strip_comment(raw)
+            for kind, rx in (('todo', TODO), ('self_cite', SELF_CITE), ('link', PERSONAL_LINK), ('acks', ACKS)):
+                m = rx.search(line)
+                if m:
+                    found[kind].append({'file': rel, 'line': n, 'text': m.group(0)})
+    errors, warnings = read_logs() if log.exists() else ([], [])
+    keys = {'Reference': set(), 'Citation': set()}
+    for w in warnings:
+        for kind, key in re.findall(r"(Reference|Citation) [`']([^']+)' (?:on page \d+ )?undefined", w['message']):
+            keys[kind].update(k.strip() for k in key.split(','))
+    main_text = project.read_text(ROOT / MAIN, 65536)
+    options = re.search(r'\\documentclass\s*\[([^\]]*)\]', main_text)
+    return {'compiled': log.exists(), 'errors': len(errors), 'stale': log.exists() and newest > log.stat().st_mtime,
+            'undefined_refs': sorted(keys['Reference']), 'undefined_cites': sorted(keys['Citation']),
+            'overfull': latexlog.overfull(project.read_text(log), ROOT, main_dir())[:10] if log.exists() else [],
+            'doc_class': project.doc_class(main_text),
+            'anonymous': bool(options and 'anonymous' in [o.strip() for o in options.group(1).split(',')]),
+            **found}
+
 # ---------- a PDF of the changes since a commit ----------
 # latexdiff marks up the differences between the sources in a git commit and the saved ones, and the result is
 # compiled in build/.editor-latexdiff/. The project's files, its build files and its PDF are not touched.
@@ -883,6 +923,7 @@ GET_ROUTES = {
     '/api/labels': h_labels,
     '/api/macros': lambda q: {'macros': project.math_macros(ROOT, list_files())},
     '/api/wordcount': lambda q: word_count(),
+    '/api/check': lambda q: submission_check(),
     '/api/git/status': lambda q: gitapi.status(ROOT),
     '/api/git/diff': lambda q: gitapi.diff(ROOT, q['path'], q.get('staged') == '1'),
     '/api/git/log': lambda q: gitapi.log(ROOT),

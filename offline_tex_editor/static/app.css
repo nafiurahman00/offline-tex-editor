@@ -344,6 +344,21 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
 #pdf { padding: 12px 0; display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .page { position: relative; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
 .page canvas { display: block; }
+/* Before you submit (in the Download panel) */
+#checkBox { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+#checkBox h3 { margin: 0; font-size: 13px; }
+#checkBox .row { display: flex; align-items: center; gap: 8px; }
+#pageLimit { width: 6em; }
+.checkGroup { margin-bottom: 8px; }
+.checkGroup ul { margin: 4px 0 0; padding-left: 18px; }
+.checkGroup li { margin: 3px 0; overflow-wrap: anywhere; }
+.checkGroup li.ok::marker { color: var(--ok); content: '✓ '; }
+.checkGroup li.warn::marker { color: var(--warn); content: '! '; }
+.checkGroup li.err::marker { color: var(--err); content: '✗ '; }
+.checkGroup li.review::marker { color: var(--info); content: '? '; }
+.checkGroup li.info::marker { color: var(--muted); content: '· '; }
+.checkGroup li button.link { display: block; padding: 0; border: 0; background: none; color: var(--info); font: 12px ui-monospace, monospace; cursor: pointer; text-align: left; }
+
 /* The preview of the math at the cursor, under the formula in the editor */
 .mathPreview { position: absolute; z-index: 5; max-width: min(640px, 90%); overflow-x: auto; padding: 6px 12px;
                background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 6px;

@@ -111,6 +111,41 @@ def relpath(name, root, cwd=None):
     return name, True
 
 
+OVERFULL = re.compile(r'Overfull \\hbox \((\d+(?:\.\d+)?)pt too wide\) (?:in paragraph|in alignment|detected) at lines? '
+                      r'(\d+)')
+LOG_FILE = re.compile(r'\(("[^"]+"|[^\s()"]+\.(?:tex|ltx|bbl|sty|cls|cfg|def|clo|fd|aux|toc|lof|lot|out|nav))')
+
+
+def overfull(text, root=None, cwd=None, minimum=1.0):
+    """Lines that stick out into the margin, at least `minimum` points too wide: [{file, line, pt, external}], widest
+    first. The file is the one TeX was reading: each "(name" in the log opens a file and its ")" closes it. The lines
+    TeX prints after the warning show the box's text, whose parentheses do not count."""
+    stack, found, quoted = [], [], False
+    for line in text.splitlines():
+        if quoted:
+            quoted = bool(line.strip())
+            continue
+        m = OVERFULL.match(line)
+        if m:
+            name = next((s for s in reversed(stack) if s), None)
+            if name and float(m.group(1)) >= minimum:
+                path, external = relpath(name.strip('"'), root, cwd)
+                found.append({'file': path, 'line': int(m.group(2)), 'pt': float(m.group(1)), 'external': external})
+            quoted = True
+            continue
+        i = 0
+        while i < len(line):
+            if line[i] == '(':
+                f = LOG_FILE.match(line, i)
+                stack.append(f.group(1) if f else None)
+                i = f.end() if f else i + 1
+            else:
+                if line[i] == ')' and stack:
+                    stack.pop()
+                i += 1
+    return sorted(found, key=lambda o: -o['pt'])
+
+
 BIBITEM = re.compile(r'\\bibitem\s*(?:\[.*\])?\s*\{([^}]+)\}|\\entry\{([^}]+)\}')
 
 
