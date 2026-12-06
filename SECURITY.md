@@ -34,7 +34,11 @@ In scope, for example:
   them, say);
 - the WebDAV password being written to disk, sent over plain http, or sent to any address other than the one the user
   entered;
-- ways around the page's Content-Security-Policy.
+- ways around the page's Content-Security-Policy;
+- AI requests or configured commands running without `--ai` and an explicit Generate action, generated text
+  executing scripts in the page, or a suggestion overwriting changed source without review;
+- local-model HTTP connections reaching non-loopback addresses through proxies or redirects, or CLI login
+  credentials being collected or exposed by the editor.
 
 Out of scope:
 
@@ -43,4 +47,6 @@ Out of scope:
 - anything a LaTeX project itself can do when compiled (`.latexmkrc` is Perl code, and `\write18` when shell
   escape is enabled), also when a teammate synced it in. Compiling a project means trusting it, as with any LaTeX
   toolchain;
-- other users on the same multi-user machine who can connect to the loopback port.
+- other users on the same multi-user machine who can connect to the loopback port;
+- the behavior of a user-configured custom AI command, including its tools, network access and filesystem
+  permissions. Configuring a command means trusting that executable; profiles are stored outside shared projects.

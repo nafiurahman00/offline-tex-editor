@@ -40,6 +40,32 @@ input[type="text"], input[type="password"], input:not([type]), textarea { font: 
 .muted { color: var(--muted); }
 .spacer { flex: 1; }
 .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.aiOptions { padding: 0 10px 12px; }
+.aiOptions .field { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
+.aiOptions input, .aiOptions select, .aiOptions textarea { width: 100%; min-width: 0; }
+.aiOptions textarea { resize: vertical; }
+.aiOptions pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
+#aiSettings, #aiReview { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 4px; }
+#aiOutput { font: 12px/1.5 ui-monospace, monospace; }
+#aiStatus { overflow-wrap: anywhere; }
+.aiFixDiagnostic { display: inline-flex; align-items: center; gap: 4px; margin: 4px 0 0 8px; padding: 3px 8px;
+                   border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
+                   background: var(--sel); color: var(--accent); font-size: 11px; font-weight: 600; }
+.aiFixDiagnostic:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--panel)); }
+.aiFixDiagnostic .ic { width: 14px; height: 14px; }
+#aiInlineReview { flex: none; padding: 8px 10px; background: var(--panel); border-bottom: 1px solid var(--line);
+                  max-height: 45%; overflow: auto; }
+#aiInlineReview strong { font-size: 12px; }
+#aiInlineStatus { margin: 5px 0 0; overflow-wrap: anywhere; }
+#aiDiffCount { font: 12px ui-monospace, monospace; white-space: nowrap; }
+.ai-diff-ins { color: var(--ins); } .ai-diff-rem { color: var(--rem); }
+#aiEditSuggestion { margin-top: 8px; }
+#aiEditSuggestion label { display: block; margin-bottom: 4px; }
+#aiOutput { display: block; width: 100%; resize: vertical; min-height: 60px; margin-bottom: 6px; }
+.ai-diff-removed { background: rgba(248, 81, 73, .14); color: var(--rem); }
+.ai-diff-deleted-text { text-decoration: line-through; text-decoration-color: var(--rem); }
+.ai-diff-added { background: var(--ours); color: var(--ins); white-space: pre-wrap; overflow-wrap: anywhere; }
+#aiInlineReview :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 header { display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--panel);
          border-bottom: 1px solid var(--line); flex-wrap: wrap; }
