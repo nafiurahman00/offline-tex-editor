@@ -83,8 +83,8 @@ one. It requires Playwright, Chromium, `pdflatex` and `synctex`; set `DARK_TEST_
 by default).
 
 The Python tests start the real server on a free port against temporary projects; `tests/test_webdav.py` also runs
-a small WebDAV server of its own. Tests that need `git`, `latexmk`/`synctex`, `xelatex`, `biber` or `texcount` are
-skipped when those are missing; CI installs them all.
+a small WebDAV server of its own. Tests that need `git`, `latexmk`/`synctex`, `xelatex`, `biber`, `texcount` or
+`latexdiff` are skipped when those are missing; CI installs them all.
 
 Layout:
 

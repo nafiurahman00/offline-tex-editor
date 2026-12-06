@@ -26,7 +26,7 @@ jobs:
             os: ubuntu-latest
             tex: >-
               latexmk texlive-latex-base texlive-latex-recommended texlive-fonts-recommended texlive-xetex
-              fonts-lmodern texlive-bibtex-extra biber texlive-extra-utils
+              fonts-lmodern texlive-bibtex-extra biber texlive-extra-utils latexdiff
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
