@@ -1288,6 +1288,26 @@ class MissingLatexmk(ServerCase):
         self.assertFalse(self.get('/api/status')[1]['running'])
 
 
+
+class MathMacros(ServerCase):
+    files = {
+        'main.tex': '\\documentclass{article}\n\\input{macros}\n\\newcommand{\\R}{\\mathbb{R}}\n'
+                    '% \\newcommand{\\hidden}{no}\n\\begin{document}$\\R$\\end{document}\n',
+        'macros.tex': '\\newcommand\\norm[1]{\\left\\| #1 \\right\\|}\n\\renewcommand*{\\vec}[1]{\\boldsymbol{#1}}\n'
+                      '\\newcommand{\\opt}[2][x]{#1^{#2}}\n\\DeclareMathOperator*{\\argmax}{arg\\,max}\n'
+                      '\\DeclareMathOperator{\\Var}{Var}\n\\def\\eps{\\varepsilon}\n\\def\\pair#1#2{(#1,#2)}\n'
+                      '\\newcommand{\\two}{a\n  + b}\n\\def\\my@internal{x}\n',
+        'notes.txt': '\\newcommand{\\txt}{no}\n',
+    }
+
+    def test_macros_for_the_math_preview(self):
+        code, r, _ = self.get('/api/macros')
+        self.assertEqual(code, 200, r)
+        self.assertEqual(r['macros'], {
+            '\\R': '\\mathbb{R}', '\\norm': '\\left\\| #1 \\right\\|', '\\vec': '\\boldsymbol{#1}',
+            '\\argmax': '\\operatorname*{arg\\,max}', '\\Var': '\\operatorname{Var}', '\\eps': '\\varepsilon',
+            '\\pair': '(#1,#2)', '\\two': 'a\n  + b'})   # not \opt (optional argument), comments, @ names or .txt
+
 class NewProject(unittest.TestCase):
     def test_every_template_starts_a_project(self):
         with tempfile.TemporaryDirectory() as d:

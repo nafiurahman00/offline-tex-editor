@@ -37,7 +37,7 @@ STATIC = {'static': HERE / 'static', 'vendor': HERE / 'vendor'}
 TYPES = {'.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
          '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
          '.pdf': 'application/pdf', '.eps': 'application/postscript', '.tif': 'image/tiff', '.tiff': 'image/tiff',
-         '.bmp': 'image/bmp'}
+         '.bmp': 'image/bmp', '.woff2': 'font/woff2'}
 WILDCARD_HOSTS = {'0.0.0.0', '::', ''}
 DEFAULT_PORT = 8765
 MAX_BODY = 64 * 1024 * 1024
@@ -804,6 +804,7 @@ GET_ROUTES = {
     '/api/search': h_search,
     '/api/outline': h_outline,
     '/api/labels': h_labels,
+    '/api/macros': lambda q: {'macros': project.math_macros(ROOT, list_files())},
     '/api/wordcount': lambda q: word_count(),
     '/api/git/status': lambda q: gitapi.status(ROOT),
     '/api/git/diff': lambda q: gitapi.diff(ROOT, q['path'], q.get('staged') == '1'),
