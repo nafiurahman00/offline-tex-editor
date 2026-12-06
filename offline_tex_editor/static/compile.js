@@ -1,6 +1,6 @@
 // Compiling: run, queue, stop; the log panel with errors, warnings and hints; polling for compiles and PDFs that
 // happen elsewhere.
-import { $, el, app, state, api, post, setStatus } from './util.js';
+import { $, el, icon, app, state, api, post, setStatus } from './util.js';
 
 let queued = false;   // a save arrived while a compile was running: compile once more when it ends
 
@@ -43,12 +43,18 @@ export function showResult(r) {
 
   const item = (cls, x) => {
     const link = x.file && x.line && !x.external && app.project.files.includes(x.file);
-    return el('div', { className: `item ${cls}${link ? ' link' : ''}`, title: link ? 'Open this line' : '',
+    const row = el('div', { className: `item ${cls}${link ? ' link' : ''}`, title: link ? 'Open this line' : '',
                        onclick: link ? () => app.openFile(x.file, x.line, { flash: true }) : null },
       where(x) ? el('span', { className: 'where' }, where(x)) : null,
       el('span', { className: 'msg' }, x.message),
       x.context ? el('span', { className: 'ctx' }, x.context) : null,
-      x.hint ? el('span', { className: 'hint' }, x.hint) : null);
+      x.hint ? el('span', { className: 'hint' }, x.hint) : null,
+      el('button', { className: 'aiFixDiagnostic', title: `Fix this ${cls === 'e' ? 'error' : 'warning'} with the selected AI connection`,
+        'aria-label': `Fix this ${cls === 'e' ? 'error' : 'warning'} with AI`, onclick: e => {
+        e.stopPropagation();
+        app.aiFixDiagnostic(x, cls === 'e' ? 'error' : 'warning');
+      } }, icon('ai'), 'Fix with AI'));
+    return row;
   };
   $('log').replaceChildren(...errors.map(e => item('e', e)), ...warnings.map(w => item('w', w)),
                            el('pre', {}, r.log_tail || ''));
