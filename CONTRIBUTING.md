@@ -55,6 +55,11 @@ set `DOWNLOAD_TEST_PORT` to change its test port (8991 by default).
 With the optional companion installed or in a neighboring checkout, set `DOWNLOAD_TEST_GRAMMAR=1` to check
 grammar suggestions and downloads together.
 
+`node tests/darkpdf.browser.cjs` checks dark PDF pages: off by default, text selection, PDF find and SyncTeX both
+ways on dark pages, the setting kept across recompiles and reloads, and a downloaded PDF identical to the compiled
+one. It requires Playwright, Chromium, `pdflatex` and `synctex`; set `DARK_TEST_PORT` to change its test port (8995
+by default).
+
 The Python tests start the real server on a free port against temporary projects; `tests/test_webdav.py` also runs
 a small WebDAV server of its own. Tests that need `git`, `latexmk`/`synctex`, `xelatex`, `biber` or `texcount` are
 skipped when those are missing; CI installs them all.
