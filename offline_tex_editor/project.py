@@ -162,6 +162,30 @@ def find_roots(root, files):
     return [rel for _, rel in sorted(found)]
 
 
+# ---------- new projects ----------
+
+TEMPLATES = ('article', 'acm', 'ieee', 'lncs', 'elsevier', 'beamer')
+
+
+def new_project(root, template):
+    """Start a project in `root` (created if needed) from a template: main.tex, and refs.bib when the template cites.
+    Refuses a folder that already has a LaTeX document, and never overwrites a file. Returns a line for the user."""
+    src = Path(__file__).resolve().parent / 'templates'
+    text = (src / f'{template}.tex').read_text(encoding='utf-8')
+    files = {'main.tex': text}
+    if '\\bibliography{refs}' in text:
+        files['refs.bib'] = (src / 'refs.bib').read_text(encoding='utf-8')
+    root.mkdir(parents=True, exist_ok=True)
+    if find_roots(root, list_files(root)[0]):
+        raise ValueError(f'{root} already has a LaTeX document; --new starts a project in an empty or new folder')
+    taken = [name for name in files if (root / name).exists()]
+    if taken:
+        raise ValueError(f'{" and ".join(taken)} already in {root}; nothing was written')
+    for name, content in files.items():
+        (root / name).write_bytes(content.encode('utf-8'))
+    return f'Started {root / "main.tex"} from the {template} template'
+
+
 def resolve_main(root, main=None):
     """The main file, relative to root (POSIX). Follows "% !TEX root = ..." comments; without `main`, uses main.tex
     or the best root document. Raises ValueError with a message for the user."""
@@ -171,7 +195,8 @@ def resolve_main(root, main=None):
         else:
             roots = find_roots(root, list_files(root)[0])
             if not roots:
-                raise ValueError(f'no LaTeX document (a .tex file with \\documentclass) in {root}; pass --main')
+                raise ValueError(f'no LaTeX document (a .tex file with \\documentclass) in {root}; pass --main, '
+                                 f'or start one with --new TEMPLATE ({", ".join(TEMPLATES)})')
             main = roots[0]
     p, name = (root / main).resolve(), main
     for _ in range(5):
