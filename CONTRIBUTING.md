@@ -61,6 +61,11 @@ set `DOWNLOAD_TEST_PORT` to change its test port (8991 by default).
 With the optional companion installed or in a neighboring checkout, set `DOWNLOAD_TEST_GRAMMAR=1` to check
 grammar suggestions and downloads together.
 
+`node tests/mathpreview.browser.cjs` checks the math preview: displayed and inline formulas with KaTeX's bundled
+fonts, the project's own macros (also after a save), unknown commands named under the preview, a runaway macro
+stopped while the editor keeps working, `\href` not trusted, and no preview outside math or when it is switched off.
+It requires Playwright and Chromium; set `MATH_TEST_PORT` to change its test port (8999 by default).
+
 `node tests/pastetable.browser.cjs` pastes copied tables: a spreadsheet range becomes a `tabular` (escaping, empty
 cells, Unicode) and compiles, Ctrl/Cmd+Z gives the plain text, merged or irregular tables and code are pasted as
 text, and the copied HTML is never run or loaded. It requires Playwright, Chromium and `latexmk`; set

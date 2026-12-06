@@ -115,6 +115,11 @@ TeX installation, so reports are welcome.
   adds the `\end`), file names in `\input` and `\includegraphics`, and commands, including your own `\newcommand`s,
   `\NewDocumentCommand`s and `\newtheorem`s
 - Ctrl/Cmd+B and Ctrl/Cmd+I put the selection in `\textbf{}` or `\textit{}`, or take it out again
+- A preview of the math at the cursor, drawn under the formula as it will look, with your own `\newcommand` and
+  `\DeclareMathOperator` definitions (by KaTeX, which comes with the editor; switch it off in ⚙). Commands from
+  packages KaTeX does not know are named under the preview. KaTeX is not TeX, so the preview can differ from the
+  compiled PDF in fonts, spacing and what packages provide: the PDF is what counts
+
 - Paste cells copied from Excel, LibreOffice Calc, Google Sheets or a table on a web page, and they go in as a
   `tabular`: the first row as the header, special characters such as `&` and `%` escaped, columns of numbers
   right-aligned, and booktabs rules when the document loads booktabs. Ctrl/Cmd+Z once gives the plain text instead.
