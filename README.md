@@ -150,6 +150,7 @@ TeX installation, so reports are welcome.
 - [Split and Separate views](#view-options): keep the editor and PDF side by side, or switch between
   Editor and PDF tabs without losing unsaved edits or scroll positions
 - Preview that keeps its scroll position across recompiles; zoom and page navigation
+- Dark PDF pages (in ⚙), to go with the dark theme: light text on dark pages. Pictures in the PDF are inverted too
 - Find in the PDF (Ctrl/Cmd+F when the editor is not focused): finds words split by ligatures, line breaks and
   hyphenation. PDF text can be selected and copied
 - SyncTeX: double-click the PDF to jump to the source, or press Ctrl/Cmd+J to find the cursor in the PDF
