@@ -14,6 +14,7 @@ import './git.js';
 import './webdav.js';
 import './tools.js';
 import './downloads.js';
+import './ai.js';
 
 app.project = project;
 
@@ -38,6 +39,7 @@ export function showTab(t) {
   if (t === 'git') app.gitRefresh(false);
   if (t === 'dav') app.davOpen();
   if (t === 'outline') app.refreshOutline();
+  if (t === 'ai') app.aiOpen();
 }
 document.querySelectorAll('#sideTabs button').forEach(b => { b.onclick = () => showTab(b.dataset.tab); });
 app.showTab = showTab;
