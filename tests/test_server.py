@@ -1312,6 +1312,12 @@ class NewProject(unittest.TestCase):
             self.assertFalse((other / 'main.tex').exists())
             self.assertEqual((other / 'refs.bib').read_text(), '@misc{mine}\n')
             self.assertIn('beamer', project.new_project(other, 'beamer'))   # slides cite nothing: no refs.bib needed
+            empty = root / 'empty'
+            write(empty, {'main.tex': ''})   # not a LaTeX document yet, but a file all the same
+            with self.assertRaisesRegex(ValueError, 'main.tex already in'):
+                project.new_project(empty, 'article')
+            self.assertEqual((empty / 'main.tex').read_text(), '')
+            self.assertFalse((empty / 'refs.bib').exists())
 
     def test_command_line(self):
         with tempfile.TemporaryDirectory() as d:
