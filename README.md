@@ -77,6 +77,18 @@ Started without `--root`, it uses the current folder. If the shell says the `off
 found, pip put it in a folder that is not on your PATH (pip prints a warning naming that folder). Run
 `python -m offline_tex_editor` instead, or install with pipx.
 
+To start a new project, add `--new` and a template: `article`, `acm` (an ACM conference paper, acmart), `ieee`
+(an IEEE conference paper), `lncs` (Springer's Lecture Notes in Computer Science), `elsevier` (an Elsevier journal
+article, elsarticle) or `beamer` (slides):
+
+```bash
+offline-tex-editor --root path/to/new-paper --new acm --open
+```
+
+This creates the folder if needed and writes `main.tex`, plus `refs.bib` with one entry to cite. It writes nothing in
+a folder that already has a LaTeX document. The document classes come with TeX Live (on Debian and Ubuntu, acmart,
+IEEEtran, llncs and elsarticle are in `texlive-publishers`).
+
 ## Requirements
 
 - Python 3.9 or newer
@@ -272,6 +284,7 @@ TeX installation, so reports are welcome.
 | Option | Default | Meaning |
 |---|---|---|
 | `--root DIR` | current folder | LaTeX project folder |
+| `--new TEMPLATE` | | start a new project in `--root` from a template; see [Run](#run) |
 | `--main FILE` | see below | main `.tex` file, relative to `--root` |
 | `--engine NAME` | `auto` | `pdflatex`, `xelatex` or `lualatex`; see below |
 | `--jobname NAME` | name of the main file | PDF name in `build/` |
