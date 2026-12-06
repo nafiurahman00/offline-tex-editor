@@ -1,0 +1,32 @@
+% An article for an Elsevier journal (elsarticle). For the final layout, try \documentclass[final,5p]{elsarticle}.
+\documentclass[preprint,12pt]{elsarticle}
+\usepackage{amsmath}
+\usepackage{graphicx}
+
+\begin{document}
+
+\begin{frontmatter}
+\title{Your Title}
+\author[uni]{First Author}
+\ead{first.author@example.org}
+\affiliation[uni]{organization={University}, city={City}, country={Country}}
+
+\begin{abstract}
+One paragraph: the problem, what you did, and what you found.
+\end{abstract}
+
+\begin{keyword}
+first keyword \sep second keyword
+\end{keyword}
+\end{frontmatter}
+
+\section{Introduction}
+Start writing here. Cite related work like this~\cite{knuth1984}.
+
+\section{Conclusion}
+What you showed, and what comes next.
+
+\bibliographystyle{elsarticle-num}
+\bibliography{refs}
+
+\end{document}

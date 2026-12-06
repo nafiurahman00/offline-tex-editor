@@ -1372,6 +1372,79 @@ class ChangesPdf(ServerCase):
         self.assertIn('tiny', tex)
         self.assertEqual(self.get('/api/changes.pdf')[0], 200)
 
+class NewProject(unittest.TestCase):
+    def test_every_template_starts_a_project(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in project.TEMPLATES:
+                root = Path(d).resolve() / name / 'paper'   # created, with its parents; resolved, as --root is
+                self.assertIn(f'the {name} template', project.new_project(root, name))
+                self.assertEqual(project.resolve_main(root), 'main.tex')
+                text = (root / 'main.tex').read_text(encoding='utf-8')
+                self.assertEqual(sorted(p.name for p in root.iterdir()),
+                                 ['main.tex', 'refs.bib'] if '\\cite{' in text else ['main.tex'])
+
+    def test_never_overwrites(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            write(root, {'notes/draft.tex': '\\documentclass{article}\n'})
+            with self.assertRaisesRegex(ValueError, 'already has a LaTeX document'):
+                project.new_project(root, 'article')
+            other = root / 'other'
+            write(other, {'refs.bib': '@misc{mine}\n', 'figures/plot.png': b'\x89PNG'})
+            with self.assertRaisesRegex(ValueError, 'refs.bib already in'):
+                project.new_project(other, 'ieee')
+            self.assertFalse((other / 'main.tex').exists())
+            self.assertEqual((other / 'refs.bib').read_text(), '@misc{mine}\n')
+            self.assertIn('beamer', project.new_project(other, 'beamer'))   # slides cite nothing: no refs.bib needed
+            empty = root / 'empty'
+            write(empty, {'main.tex': ''})   # not a LaTeX document yet, but a file all the same
+            with self.assertRaisesRegex(ValueError, 'main.tex already in'):
+                project.new_project(empty, 'article')
+            self.assertEqual((empty / 'main.tex').read_text(), '')
+            self.assertFalse((empty / 'refs.bib').exists())
+
+    def test_command_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(ValueError, '--new TEMPLATE'):
+                server.configure(d)
+            run = lambda *a: subprocess.run([sys.executable, '-m', 'offline_tex_editor', '--root', d, *a], cwd=REPO,
+                                            capture_output=True, text=True, timeout=60)
+            p = run('--new', 'nope')
+            self.assertEqual(p.returncode, 2)
+            self.assertIn('invalid choice', p.stderr)
+            p = run('--new', 'article', '--webdav', 'https://dav.example/x/')
+            self.assertEqual(p.returncode, 2)
+            self.assertIn('--new and --webdav', p.stderr)
+            write(d, {'main.tex': '\\documentclass{article}\n'})
+            p = run('--new', 'article')
+            self.assertEqual(p.returncode, 1)
+            self.assertIn('--new:', p.stderr)
+            self.assertEqual((Path(d) / 'main.tex').read_text(), '\\documentclass{article}\n')
+
+    @unittest.skipUnless(HAVE['latexmk'], 'latexmk not installed')
+    def test_templates_compile(self):
+        """Templates whose class is installed. A class installed without a package it needs is skipped."""
+        classes = {'article': 'article', 'acm': 'acmart', 'ieee': 'IEEEtran', 'lncs': 'llncs',
+                   'elsevier': 'elsarticle', 'beamer': 'beamer'}
+        with tempfile.TemporaryDirectory() as d:
+            for name, cls in classes.items():
+                found = subprocess.run(['kpsewhich', cls + '.cls'], capture_output=True, text=True).stdout.strip()
+                if not found:
+                    continue
+                with self.subTest(template=name):
+                    root = Path(d) / name
+                    project.new_project(root, name)
+                    p = subprocess.run(['latexmk', '-pdf', '-interaction=nonstopmode', '-halt-on-error', 'main.tex'],
+                                       cwd=root, capture_output=True, text=True, timeout=300)
+                    log = (root / 'main.log').read_text(errors='replace')
+                    # A class can be installed without the packages it needs (beamer without pgf, acmart without
+                    # balance): that is an incomplete TeX installation, not a problem with the template.
+                    missing = re.search(r"! LaTeX Error: File `([^']+)' not found", log)
+                    if p.returncode and missing:
+                        self.skipTest(f'{cls} is installed without {missing.group(1)}')
+                    self.assertEqual(p.returncode, 0, log[-2000:])
+                    self.assertNotIn('undefined', (root / 'main.log').read_text(errors='replace'))
+
 
 if __name__ == '__main__':
     unittest.main()
