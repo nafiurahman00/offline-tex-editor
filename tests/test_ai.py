@@ -134,6 +134,16 @@ class AITests(unittest.TestCase):
         self.assertIn('File context', output['prompt'])
         self.assertIn('Fix this.', output['prompt'])
 
+    def test_windows_line_endings(self):
+        self.assertEqual(ai.clean_result('One.\r\nTwo.\r\n', 'rewrite'), 'One.\nTwo.\n')
+        self.assertEqual(ai.clean_result('```latex\r\nOne.\r\nTwo.\r\n```\r\n', 'fix'), 'One.\nTwo.')
+        self.assertEqual(ai.clean_result('Old Mac\rline.', 'explain'), 'Old Mac\nline.')
+        # A command-line tool that writes \r\n, as most do on Windows: the suggestion has no stray \r.
+        code = 'import sys; sys.stdin.read(); sys.stdout.buffer.write(b"```latex\\r\\nOne.\\r\\nTwo.\\r\\n```\\r\\n")'
+        self.manager.save(dict(id='crlf', name='Windows harness', kind='command', argv=[sys.executable, '-c', code]))
+        result = wait_for(self.manager, self.manager.start(dict(self.request(), provider='crlf'), {})['id'])
+        self.assertEqual(result.get('text'), 'One.\nTwo.', result)
+
     def test_harness_failure_timeout_and_cancellation(self):
         for code, timeout, expected in [('import sys; sys.stderr.write("SECRET"); sys.exit(3)', 3, 'code 3'),
                                         ('import time; time.sleep(10)', 1, 'timed out')]:

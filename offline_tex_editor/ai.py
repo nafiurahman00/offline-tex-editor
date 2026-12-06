@@ -129,6 +129,8 @@ def prompt_for(body, diagnostics):
 def clean_result(text, action):
     if not isinstance(text, str) or not text.strip():
         raise AIError('the provider returned no text')
+    # Command-line tools on Windows end lines with \r\n; the editor's text uses \n.
+    text = re.sub(r'\r\n?', '\n', text)
     if action != 'explain':
         fenced = re.fullmatch(r'```(?:latex|tex)?\s*\n([\s\S]*?)\n```\s*', text.strip())
         if fenced:
