@@ -48,12 +48,12 @@ To update later, run `pip install --upgrade offline-tex-editor` (or `pipx upgrad
 
 ### From the source code
 
-Clone the repository and start the editor from the clone. Nothing else needs to be installed:
+Clone the repository and open the project chooser:
 
 ```bash
 git clone https://github.com/offline-tex-editor/offline-tex-editor.git
 cd offline-tex-editor
-./start.sh --root path/to/your/project --open
+./start.sh --open
 ```
 
 On Windows, run `.\start.cmd` instead of `./start.sh`. Both take the same [options](#options) as the
@@ -62,7 +62,7 @@ command from the clone instead, run `pip install .` in it.
 
 ## Run
 
-Start it on your LaTeX project's folder:
+Start the editor with a project already selected:
 
 ```bash
 offline-tex-editor --root path/to/your/project --open
@@ -73,9 +73,17 @@ offline-tex-editor --root path/to/your/project --open
 `--open` opens the editor in your browser. Without it, open the address it prints, usually
 http://127.0.0.1:8765/. Stop the editor with Ctrl+C in the terminal.
 
-Started without `--root`, it uses the current folder. If the shell says the `offline-tex-editor` command is not
-found, pip put it in a folder that is not on your PATH (pip prints a warning naming that folder). Run
+Started without `--root`, it opens the project chooser. From there you can open a folder in place, import a ZIP,
+clone a GitHub repository, or create a new project from a conference, journal or slide template. ZIP imports, GitHub
+clones and new projects are saved under the editor's user data folder. The chooser remembers the eight most recent
+projects whose folders are still available. The folder picker uses your system's native dialog; you can also enter
+a folder path directly. If the shell says `offline-tex-editor` is not found, run
 `python -m offline_tex_editor` instead, or install with pipx.
+
+**Clone from GitHub** lists repositories available to the account signed in through GitHub CLI, including private
+and organization repositories. Search by name or description, then choose **Clone** to open a local copy. Install
+GitHub CLI and run `gh auth login` to enable the list; use **Refresh** after signing in or switching accounts.
+You can also expand **Clone using a repository URL** to enter an address directly.
 
 To start a new project, add `--new` and a template: `article`, `acm` (an ACM conference paper, acmart), `ieee`
 (an IEEE conference paper), `lncs` (Springer's Lecture Notes in Computer Science), `elsevier` (an Elsevier journal
@@ -85,8 +93,9 @@ article, elsarticle) or `beamer` (slides):
 offline-tex-editor --root path/to/new-paper --new acm --open
 ```
 
-This creates the folder if needed and writes `main.tex`, plus `refs.bib` with one entry to cite. It writes nothing in
-a folder that already has a LaTeX document. The document classes come with TeX Live (on Debian and Ubuntu, acmart,
+This creates the folder if needed and writes `main.tex`, plus `refs.bib` with one entry to cite. If `--root` is
+omitted, it creates the project in the editor's user data folder. It writes nothing in a folder that already has a
+LaTeX document. The document classes come with TeX Live (on Debian and Ubuntu, acmart,
 IEEEtran, llncs and elsarticle are in `texlive-publishers`).
 
 ## Requirements
@@ -293,7 +302,7 @@ TeX installation, so reports are welcome.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--root DIR` | current folder | LaTeX project folder |
+| `--root DIR` | project chooser | LaTeX project folder |
 | `--new TEMPLATE` | | start a new project in `--root` from a template; see [Run](#run) |
 | `--main FILE` | see below | main `.tex` file, relative to `--root` |
 | `--engine NAME` | `auto` | `pdflatex`, `xelatex` or `lualatex`; see below |

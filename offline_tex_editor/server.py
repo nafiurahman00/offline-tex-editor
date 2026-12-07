@@ -21,7 +21,9 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import subprocess
+import sys
 import tarfile
 import threading
 import time
@@ -31,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, quote, urlparse, urlsplit
 
-from . import __version__, ai, gitapi, latexlog, project, webdav
+from . import __version__, ai, gitapi, github, latexlog, project, webdav
 
 HERE = Path(__file__).resolve().parent
 STATIC = {'static': HERE / 'static', 'vendor': HERE / 'vendor'}
@@ -66,6 +68,13 @@ markup_lock = threading.Lock()
 proc_state = {'proc': None, 'stop': False, 'force_next': False, 'last_sig': None}
 last_compile = {}
 ai_manager = ai.Manager()
+project_lock = threading.Lock()
+recent_lock = threading.RLock()
+PROJECT_OPTIONS = {}
+NO_INITIAL_COMPILE = False
+MAX_PROJECT_ZIP = 46 * 1024 * 1024
+MAX_PROJECT_FILES = 20000
+MAX_PROJECT_UNPACKED = 512 * 1024 * 1024
 
 
 class UserError(Exception):
@@ -93,13 +102,14 @@ def configure(root, main=None, jobname=None, host='127.0.0.1', engine='auto', sh
               ai_enabled=False, ai_config=None):
     """Set the project and options. Called by main() and by the tests. Raises ValueError for a bad --root/--main."""
     global ROOT, MAIN, JOB, ENGINE, SHELL_ESCAPE, TIMEOUT, ALLOWED_HOSTS, ANY_HOST, ai_manager
+    new_root = Path(root).expanduser().resolve()
+    if not new_root.is_dir():
+        raise ValueError(f'{root} is not a directory')
+    new_main = project.resolve_main(new_root, main)
+    new_job = jobname or Path(new_main).stem
     ai_manager.cancel()
     ai_manager = ai.Manager(ai_enabled, ai_config)
-    ROOT = Path(root).resolve()
-    if not ROOT.is_dir():
-        raise ValueError(f'{root} is not a directory')
-    MAIN = project.resolve_main(ROOT, main)
-    JOB = jobname or Path(MAIN).stem
+    ROOT, MAIN, JOB = new_root, new_main, new_job
     ENGINE, SHELL_ESCAPE, TIMEOUT = engine, shell_escape, timeout
     ALLOWED_HOSTS = {'localhost', '127.0.0.1', '::1', host.lower().strip('[]')}
     ANY_HOST = host in WILDCARD_HOSTS
@@ -906,7 +916,316 @@ def h_ai_request(b):
     return ai_manager.start(b, diagnostics)
 
 
+# ---------- opening a project ----------
+
+def projects_home():
+    """A place for projects opened from ZIP/GitHub or made from a template."""
+    if os.name == 'nt':
+        base = Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData' / 'Local')
+    elif sys.platform == 'darwin':
+        base = Path.home() / 'Library' / 'Application Support'
+    else:
+        base = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local' / 'share')
+    return base / 'offline-tex-editor' / 'projects'
+
+
+def project_dir_name(value):
+    """Turn an uploaded filename, repository name or typed name into one safe folder name."""
+    name = Path(str(value or '')).name
+    name = re.sub(r'\.zip$', '', name, flags=re.I)
+    name = re.sub(r'[^A-Za-z0-9._-]+', '-', name).strip(' .-_')
+    return name[:80] or 'paper'
+
+
+def unique_project_dir(name):
+    base = projects_home()
+    base.mkdir(parents=True, exist_ok=True)
+    stem = project_dir_name(name)
+    candidate, n = base / stem, 2
+    while candidate.exists():
+        candidate, n = base / f'{stem}-{n}', n + 1
+    return candidate
+
+
+def active_project():
+    return {'active': ROOT is not None, 'root': str(ROOT) if ROOT else '', 'main': MAIN if ROOT else '',
+            'templates': list(project.TEMPLATES)}
+
+
+def recent_projects():
+    with recent_lock:
+        return _read_recent_projects()
+
+
+def _read_recent_projects():
+    path = projects_home().parent / 'recent.json'
+    try:
+        items = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError, TypeError):
+        return []
+    if not isinstance(items, list):
+        return []
+    recent, kept = [], []
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get('root'), str):
+            continue
+        root = Path(item['root']).expanduser()
+        if not root.is_dir():
+            continue
+        try:
+            main = project.resolve_main(root)
+        except (OSError, ValueError):
+            continue
+        entry = {'name': str(item.get('name') or root.name), 'root': str(root.resolve()),
+                 'main': main, 'opened': item.get('opened', 0)}
+        if any(old['root'] == entry['root'] for old in recent):
+            continue
+        recent.append(entry)
+        kept.append({'name': entry['name'], 'root': entry['root'], 'opened': entry['opened']})
+        if len(recent) == 8:
+            break
+    if len(kept) != len(items):
+        try:
+            path.write_text(json.dumps(kept, indent=2) + '\n', encoding='utf-8')
+        except OSError:
+            pass
+    return recent
+
+
+def remember_project(root):
+    root = Path(root).resolve()
+    path = projects_home().parent / 'recent.json'
+    try:
+        with recent_lock:
+            items = recent_projects()
+            items = [item for item in items if item['root'] != str(root)]
+            items.insert(0, {'name': root.name, 'root': str(root), 'opened': int(time.time())})
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temp = path.with_suffix('.tmp')
+            temp.write_text(json.dumps(items[:8], indent=2) + '\n', encoding='utf-8')
+            temp.replace(path)
+    except OSError:
+        pass
+
+
+def activate_project(root):
+    """Switch the running server to a project and begin its first compile."""
+    if compile_lock.locked():
+        raise Conflict({'error': 'wait for the current compile to finish before opening another project'})
+    with project_lock:
+        if compile_lock.locked():
+            raise Conflict({'error': 'wait for the current compile to finish before opening another project'})
+        configure(root, **PROJECT_OPTIONS)
+        remember_project(ROOT)
+        result = active_project()
+    if not NO_INITIAL_COMPILE:
+        threading.Thread(target=run_compile, daemon=True).start()
+    return result
+
+
+def project_recent_open(b):
+    path = b.get('path')
+    if not isinstance(path, str) or not path.strip():
+        raise UserError('choose a recent project')
+    return activate_project(Path(path).expanduser())
+
+
+def choose_project_folder():
+    """Open a native folder dialog using an OS dialog tool or optional Tk support."""
+    if os.name == 'nt':
+        powershell = shutil.which('powershell.exe') or shutil.which('powershell') or shutil.which('pwsh')
+        if powershell:
+            script = ('$d = New-Object System.Windows.Forms.FolderBrowserDialog; '
+                      '$d.Description = "Select a LaTeX project folder"; '
+                      'if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $d.SelectedPath }')
+            try:
+                p = subprocess.run([powershell, '-NoProfile', '-STA', '-Command',
+                                    'Add-Type -AssemblyName System.Windows.Forms; ' + script],
+                                   capture_output=True, text=True, timeout=300)
+            except subprocess.TimeoutExpired:
+                raise UserError('the folder picker timed out')
+            return p.stdout.strip() or None
+    elif sys.platform == 'darwin' and shutil.which('osascript'):
+        try:
+            p = subprocess.run(['osascript', '-e',
+                                'POSIX path of (choose folder with prompt "Select a LaTeX project folder")'],
+                               capture_output=True, text=True, timeout=300)
+        except subprocess.TimeoutExpired:
+            raise UserError('the folder picker timed out')
+        return p.stdout.strip() or None
+    else:
+        dialogs = [
+            (shutil.which('zenity'), ['--file-selection', '--directory',
+                                      '--title=Select a LaTeX project folder']),
+            (shutil.which('kdialog'), ['--title', 'Select a LaTeX project folder',
+                                       '--getexistingdirectory', str(Path.home())]),
+            (shutil.which('yad'), ['--file-selection', '--directory',
+                                   '--title=Select a LaTeX project folder']),
+        ]
+        for executable, args in dialogs:
+            if executable:
+                try:
+                    p = subprocess.run([executable, *args], capture_output=True, text=True, timeout=300)
+                except subprocess.TimeoutExpired:
+                    raise UserError('the folder picker timed out')
+                return p.stdout.strip() or None
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+        window = tk.Tk()
+        window.withdraw()
+        try:
+            return filedialog.askdirectory(parent=window, title='Select a LaTeX project folder', mustexist=True) or None
+        finally:
+            window.destroy()
+    except Exception:
+        raise UserError('no system folder picker is available; enter the full folder path instead')
+
+
+def project_folder(b):
+    path = str(b.get('path') or '').strip()
+    if not path and b.get('dialog'):
+        path = choose_project_folder()
+        if not path:
+            return {'cancelled': True}
+    if not path:
+        raise UserError('choose a folder or enter its full path')
+    return activate_project(Path(path).expanduser())
+
+
+def unpack_project_zip(name, encoded):
+    if not isinstance(encoded, str) or len(encoded) > (MAX_PROJECT_ZIP * 4 // 3 + 8):
+        raise UserError('ZIP file is too large (maximum 46 MB)')
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (ValueError, base64.binascii.Error):
+        raise UserError('the uploaded ZIP file is not valid')
+    if len(data) > MAX_PROJECT_ZIP:
+        raise UserError('ZIP file is too large (maximum 46 MB)')
+    dest = unique_project_dir(name)
+    dest.mkdir()
+    total = 0
+    count = 0
+    unpacked = 0
+    skipped = {'.git', 'build', 'node_modules', '__pycache__', '.editor-trash'}
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            for info in archive.infolist():
+                count += 1
+                if count > MAX_PROJECT_FILES:
+                    raise UserError('ZIP contains too many files or expands beyond 512 MB')
+                if info.is_dir():
+                    continue
+                total += info.file_size
+                if count > MAX_PROJECT_FILES or total > MAX_PROJECT_UNPACKED:
+                    raise UserError('ZIP contains too many files or expands beyond 512 MB')
+                raw = info.filename.replace('\\', '/')
+                rel = PurePosixPath(raw)
+                if rel.is_absolute() or not rel.parts or any(part in ('..', '') or ':' in part for part in rel.parts) or \
+                        re.match(r'^[A-Za-z]:', rel.parts[0]):
+                    raise UserError('ZIP contains an unsafe file path')
+                if any(part in skipped for part in rel.parts):
+                    continue
+                mode = info.external_attr >> 16
+                if stat.S_ISLNK(mode):
+                    raise UserError('ZIP files may not contain symbolic links')
+                target = dest.joinpath(*rel.parts)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(info) as src, target.open('xb') as out:
+                    while chunk := src.read(1024 * 1024):
+                        unpacked += len(chunk)
+                        if unpacked > MAX_PROJECT_UNPACKED:
+                            raise UserError('ZIP expands beyond 512 MB')
+                        out.write(chunk)
+        project.resolve_main(dest)
+        return dest
+    except (zipfile.BadZipFile, OSError, ValueError, RuntimeError) as e:
+        shutil.rmtree(dest, ignore_errors=True)
+        if isinstance(e, UserError):
+            raise
+        raise UserError(f'could not open that ZIP as a LaTeX project: {e}')
+    except Exception:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
+
+
+def project_zip(b):
+    name = project_dir_name(b.get('name') or 'paper.zip')
+    dest = unpack_project_zip(name, b.get('data'))
+    try:
+        return activate_project(dest)
+    except Exception:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
+
+
+def project_github(b):
+    url = str(b.get('url') or '').strip()
+    parsed = urlparse(url)
+    try:
+        port = parsed.port
+    except ValueError:
+        raise UserError('enter a valid GitHub HTTPS repository address')
+    if (parsed.scheme != 'https' or parsed.hostname not in ('github.com', 'www.github.com') or parsed.username or
+            parsed.password or port not in (None, 443) or parsed.query or parsed.fragment or
+            not re.fullmatch(r'/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?/?', parsed.path)):
+        raise UserError('enter a GitHub HTTPS repository address, such as https://github.com/owner/repository')
+    name = project_dir_name(parsed.path.rstrip('/').split('/')[-1])
+    dest = unique_project_dir(name)
+    command = ['git']
+    if b.get('use_gh_auth'):
+        if not shutil.which('gh'):
+            raise UserError('GitHub CLI is required to clone from your repository list; run gh auth login first')
+        # Use the same account as the list, without changing the user's Git configuration.
+        command += ['-c', 'credential.https://github.com.helper=',
+                    '-c', 'credential.https://github.com.helper=!gh auth git-credential']
+        url = 'https://github.com' + parsed.path
+    try:
+        p = subprocess.run(command + ['clone', '--', url, str(dest)], capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, env=dict(gitapi.ENV, GH_PROMPT_DISABLED='1'), timeout=1200)
+    except FileNotFoundError:
+        raise UserError('Git is required to open a GitHub project')
+    except subprocess.TimeoutExpired:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise UserError('GitHub clone timed out')
+    if p.returncode:
+        shutil.rmtree(dest, ignore_errors=True)
+        reason = (p.stderr or p.stdout).strip().splitlines()
+        raise UserError('could not clone that repository: ' + (reason[-1] if reason else 'git clone failed')[:300])
+    try:
+        project.resolve_main(dest)
+        return activate_project(dest)
+    except Exception:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
+
+
+def project_new(b):
+    template = b.get('template')
+    if template not in project.TEMPLATES:
+        raise UserError('choose a conference or journal template')
+    dest = unique_project_dir(b.get('name') or template)
+    try:
+        project.new_project(dest, template)
+        return activate_project(dest)
+    except Exception:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
+
+
+PROJECT_POST_ROUTES = {
+    '/api/project/folder': project_folder,
+    '/api/project/zip': project_zip,
+    '/api/project/github': project_github,
+    '/api/project/github/repos': lambda b: github.repositories(),
+    '/api/project/new': project_new,
+    '/api/project/recent/open': project_recent_open,
+}
+
+
 GET_ROUTES = {
+    '/api/project/status': lambda q: active_project(),
+    '/api/project/recent': lambda q: {'projects': recent_projects()},
     '/api/ai/providers': lambda q: ai_manager.providers(),
     '/api/ai/status': lambda q: ai_manager.status(q['id']),
     '/api/files': lambda q: dict(zip(('files', 'assets'), project.list_files(ROOT)), dirs=project.list_dirs(ROOT),
@@ -1047,8 +1366,16 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query, keep_blank_values=True).items()}
         try:
-            if u.path in ('/', '/index.html'):
-                return self.send(200, (HERE / 'index.html').read_bytes(), 'text/html; charset=utf-8', PAGE_CSP)
+            if u.path in ('/', '/index.html', '/welcome'):
+                page = 'welcome.html' if u.path == '/welcome' or ROOT is None else 'index.html'
+                return self.send(200, (HERE / page).read_bytes(), 'text/html; charset=utf-8', PAGE_CSP)
+            if u.path.startswith('/api/project/'):
+                route = GET_ROUTES.get(u.path)
+                if route:
+                    return self.send(200, route(q))
+                return self.send(404, {'error': 'not found'})
+            if ROOT is None and u.path.startswith('/api/'):
+                return self.send(409, {'error': 'open a project first'})
             if u.path == '/pdf':
                 mtime, complete = pdf_info()
                 if mtime is None:
@@ -1096,6 +1423,11 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         try:
             b = self.body()
+            route = PROJECT_POST_ROUTES.get(u.path)
+            if route:
+                return self.send(200, route(b))
+            if ROOT is None:
+                return self.send(409, {'error': 'open a project first'})
             route = POST_ROUTES.get(u.path)
             if route:
                 return self.send(200, route(b))
@@ -1146,7 +1478,7 @@ def make_server(host, port):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog='offline-tex-editor', description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--root', type=Path, default=Path.cwd(), help='LaTeX project directory (default: current directory)')
+    ap.add_argument('--root', type=Path, help='LaTeX project directory (omit to open the project chooser)')
     ap.add_argument('--main', help='main .tex file, relative to --root (default: main.tex, or the document found)')
     ap.add_argument('--jobname', help='latexmk job name, i.e. the PDF name in build/ (default: stem of --main)')
     ap.add_argument('--engine', choices=['auto', *project.ENGINES], default='auto',
@@ -1178,9 +1510,13 @@ def main(argv=None):
             ap.error('--new and --webdav go separately: start the project with --new, then connect it in the '
                      'WebDAV panel')
         try:
+            if a.root is None:
+                a.root = unique_project_dir(a.new)
             print(project.new_project(a.root.resolve(), a.new), flush=True)
         except (ValueError, OSError) as e:
             raise SystemExit(f'--new: {e}')
+    if a.webdav and a.root is None:
+        ap.error('--webdav needs --root')
     if a.grammar:
         from .grammar import integration
         with integration():
@@ -1190,16 +1526,25 @@ def main(argv=None):
 
 def run_editor(a):
     """Run the configured editor, optionally inside an extension's lifetime."""
+    global PROJECT_OPTIONS, NO_INITIAL_COMPILE, ALLOWED_HOSTS, ANY_HOST, SHELL_ESCAPE
+    PROJECT_OPTIONS = {'host': a.host, 'engine': a.engine, 'shell_escape': a.shell_escape, 'timeout': a.timeout,
+                       'ai_enabled': a.ai, 'ai_config': a.ai_config}
+    NO_INITIAL_COMPILE = a.no_initial_compile
+    # The chooser must honor the bind address and startup warnings before a project is configured.
+    ALLOWED_HOSTS = {'localhost', '127.0.0.1', '::1', a.host.lower().strip('[]')}
+    ANY_HOST = a.host in WILDCARD_HOSTS
+    SHELL_ESCAPE = a.shell_escape
     if a.webdav:
         try:
             print(webdav.clone(a.root.resolve(), a.webdav, a.webdav_user, getpass.getpass), flush=True)
         except (webdav.DavError, OSError) as e:
             raise SystemExit(f'WebDAV: {e}')
-    try:
-        configure(a.root, a.main, a.jobname, a.host, a.engine, a.shell_escape, a.timeout,
-                  ai_enabled=a.ai, ai_config=a.ai_config)
-    except ValueError as e:
-        raise SystemExit(str(e))
+    if a.root is not None:
+        try:
+            configure(a.root, a.main, a.jobname, **PROJECT_OPTIONS)
+            remember_project(ROOT)
+        except ValueError as e:
+            raise SystemExit(str(e))
     missing = [t for t in ('latexmk', 'synctex') if shutil.which(t) is None]
     if missing:
         print(f'warning: {" and ".join(missing)} not found on PATH; install a TeX distribution such as TeX Live',
@@ -1213,11 +1558,14 @@ def run_editor(a):
     port = srv.server_address[1]
     shown = 'localhost' if a.host in WILDCARD_HOSTS else (f'[{a.host}]' if ':' in a.host else a.host)
     url = f'http://{shown}:{port}/'
-    if not a.no_initial_compile:
+    if ROOT is not None and not a.no_initial_compile:
         threading.Thread(target=run_compile, daemon=True).start()
-    engine, source = effective_engine()
-    print(f'Editing {ROOT / MAIN} -> build/{JOB}.pdf ({engine or "engine from latexmkrc"}, {source})\n'
-          f'Open {url}  (Ctrl+C to stop)', flush=True)
+    if ROOT is not None:
+        engine, source = effective_engine()
+        message = f'Editing {ROOT / MAIN} -> build/{JOB}.pdf ({engine or "engine from latexmkrc"}, {source})'
+    else:
+        message = 'No project selected. Choose a folder, open a ZIP or GitHub repository, or start from a template.'
+    print(f'{message}\nOpen {url}  (Ctrl+C to stop)', flush=True)
     if a.open:
         threading.Timer(0.3, webbrowser.open, [url]).start()
     try:

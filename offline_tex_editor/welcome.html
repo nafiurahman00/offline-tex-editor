@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Welcome · Offline TeX Editor</title>
+  <link rel="icon" href="/static/brand.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/welcome.css">
+</head>
+<body>
+  <svg aria-hidden="true" class="iconLibrary" xmlns="http://www.w3.org/2000/svg"><defs>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+    <symbol id="i-zip" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6M9 4v2m0 2v2m0 2v2m-1 3h2v2H8Z"/></symbol>
+    <symbol id="i-github" viewBox="0 0 24 24"><path d="M9 19c-4 1-4-2-6-2m12 5v-3.5c0-1 .1-1.5-.5-2.2 3.2-.4 6.5-1.6 6.5-7a5.5 5.5 0 0 0-1.5-3.8c.2-1.1.2-2.3-.5-3.5 0 0-1.2-.4-4 1.5a14 14 0 0 0-7 0C5.2 1.6 4 2 4 2c-.7 1.2-.7 2.4-.5 3.5A5.5 5.5 0 0 0 2 9.3c0 5.4 3.3 6.6 6.5 7-.6.7-.6 1.5-.5 2.2V22"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-screen" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 4v13m0 0v4m-4 0h8"/></symbol>
+    <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="m10 3 2.2 6.8L19 12l-6.8 2.2L10 21l-2.2-6.8L1 12l6.8-2.2ZM19 2v6m-3-3h6"/></symbol>
+    <symbol id="i-math" viewBox="0 0 24 24"><path d="m3 13 3 5L11 5h10M15 11l6 7m0-7-6 7"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M6 7v10m0-3h5a7 7 0 0 0 7-7"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M9 4H6a2 2 0 0 0-2 2v14h16V6a2 2 0 0 0-2-2h-3"/><rect x="9" y="2" width="6" height="4" rx="1"/><path d="m8 13 3 3 5-6"/></symbol>
+    <symbol id="i-template" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 9v12"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4m-4 5v2"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 14 6M4 12a8 8 0 0 0 14 6"/></symbol>
+  </defs></svg>
+  <div class="workspace">
+    <aside class="projectRail" aria-label="Projects">
+      <a class="brand" href="/welcome"><img src="/static/brand.svg" width="30" height="30" alt=""><span>Offline TeX Editor</span></a>
+      <div class="railHeading"><h2>Projects</h2><p>Pick up where you left off.</p></div>
+      <a id="backEditor" class="backEditor" href="/" hidden>Return to current project <svg aria-hidden="true" class="icon"><use href="#i-arrow"/></svg></a>
+      <p id="currentProject" class="currentProject" hidden></p>
+      <nav class="projectActions" aria-label="Open or create a project">
+        <button class="newProjectAction" type="button" data-dialog="templateDialog"><svg aria-hidden="true" class="icon"><use href="#i-plus"/></svg><span>New project</span><svg aria-hidden="true" class="icon trailing"><use href="#i-arrow"/></svg></button>
+        <button type="button" data-dialog="folderDialog"><svg aria-hidden="true" class="icon"><use href="#i-folder"/></svg><span>Open folder</span></button>
+        <button type="button" data-dialog="zipDialog"><svg aria-hidden="true" class="icon"><use href="#i-zip"/></svg><span>Import ZIP file</span></button>
+        <button type="button" data-dialog="githubDialog"><svg aria-hidden="true" class="icon"><use href="#i-github"/></svg><span>Clone from GitHub</span></button>
+      </nav>
+      <p id="message" class="message" role="status" aria-live="polite" hidden></p>
+      <section class="recentSection" aria-labelledby="recentHeading">
+        <div class="recentHeading"><h2 id="recentHeading">Recent projects</h2><span id="recentCount" class="recentCount" hidden></span></div>
+        <div id="recentEmpty" class="recentEmpty"><svg aria-hidden="true" class="icon"><use href="#i-clock"/></svg><p>A fresh start.<span>Your recent projects will appear here.</span></p></div>
+        <div id="recentProjects" class="recentProjects"></div>
+      </section>
+      <footer class="railFooter"><svg aria-hidden="true" class="icon"><use href="#i-lock"/></svg><span>Stored locally. Always yours.</span></footer>
+    </aside>
+
+    <main class="overview">
+      <header class="overviewTop"><span>Welcome to your workspace</span><span class="localBadge"><span class="localDot"></span> Runs locally</span></header>
+      <div class="overviewContent">
+        <section class="brandBanner" aria-labelledby="bannerTitle">
+          <div class="bannerMark"><img src="/static/brand.svg" width="62" height="62" alt=""></div>
+          <p class="eyebrow">A LITTLE SPACE FOR BIG IDEAS</p>
+          <h1 id="bannerTitle" aria-label="Offline TeX Editor">Offline <span class="texWord">T<span class="texE">E</span>X</span> Editor</h1>
+          <p class="bannerSubtitle">Your paper. Your workspace.</p>
+          <p class="bannerDescription">Write, compile, and refine your LaTeX documents.<br>Everything you need, right on your computer.</p>
+          <div class="bannerDetails"><span>No account required</span><i aria-hidden="true"></i><span>Works offline</span><i aria-hidden="true"></i><span>Open source</span></div>
+        </section>
+
+        <section class="featureSection" aria-labelledby="featuresHeading">
+          <div class="sectionHeading"><h2 id="featuresHeading">Built for the way you write</h2><span>From first draft to final submission</span></div>
+          <div class="featureGrid">
+            <article class="featureCard"><span class="featureIcon"><svg aria-hidden="true" class="icon"><use href="#i-screen"/></svg></span><h3>Source meets PDF</h3><p>Keep your code and compiled paper side by side. Jump between them with SyncTeX.</p></article>
+            <article class="featureCard"><span class="featureIcon aiIcon"><svg aria-hidden="true" class="icon"><use href="#i-sparkles"/></svg></span><h3>A little help from AI <span class="optionalLabel">Optional</span></h3><p>Refine a paragraph or fix a LaTeX error. Review every suggestion before you accept.</p></article>
+            <article class="featureCard"><span class="featureIcon"><svg aria-hidden="true" class="icon"><use href="#i-math"/></svg></span><h3>See the math as you write</h3><p>Preview formulas at your cursor, with support for your own commands and macros.</p></article>
+            <article class="featureCard"><span class="featureIcon"><svg aria-hidden="true" class="icon"><use href="#i-branch"/></svg></span><h3>Every revision, in view</h3><p>Explore Git history, review changes, and create a marked-up PDF of your revisions.</p></article>
+            <article class="featureCard"><span class="featureIcon"><svg aria-hidden="true" class="icon"><use href="#i-check"/></svg></span><h3>Ready for submission</h3><p>Catch missing references, unfinished notes, and layout issues before you send your paper.</p></article>
+            <article class="featureCard"><span class="featureIcon"><svg aria-hidden="true" class="icon"><use href="#i-template"/></svg></span><h3>Start with the right format</h3><p>Begin with ACM, IEEE, Springer, or Elsevier templates. Or build a slide deck with Beamer.</p></article>
+          </div>
+        </section>
+        <footer class="overviewFooter"><span>Made for thoughtful work.</span><span>LaTeX, without the distractions.</span></footer>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="folderDialog" aria-labelledby="folderTitle">
+    <div class="dialogHeading"><div><span class="eyebrow">OPEN A PROJECT</span><h2 id="folderTitle">Choose your folder</h2></div><button type="button" class="closeDialog" data-close aria-label="Close"><svg aria-hidden="true" class="icon"><use href="#i-close"/></svg></button></div>
+    <p class="dialogIntro">Open an existing LaTeX project in its current location.</p>
+    <button id="browseFolder" class="primary browseButton" type="button" autofocus><svg aria-hidden="true" class="icon"><use href="#i-folder"/></svg>Browse folders</button>
+    <div class="fieldDivider"><span>or enter a folder path</span></div>
+    <form id="folderForm"><label for="folderPath">Folder path</label><input id="folderPath" type="text" placeholder="/path/to/your/paper" autocomplete="off" spellcheck="false" required><div class="dialogActions"><button id="openFolder" type="submit">Open folder<svg aria-hidden="true" class="icon"><use href="#i-arrow"/></svg></button></div></form>
+    <p class="dialogMessage message" role="status" aria-live="polite" hidden></p>
+  </dialog>
+  <dialog id="zipDialog" aria-labelledby="zipTitle">
+    <div class="dialogHeading"><div><span class="eyebrow">IMPORT A PROJECT</span><h2 id="zipTitle">Open a ZIP file</h2></div><button type="button" class="closeDialog" data-close aria-label="Close"><svg aria-hidden="true" class="icon"><use href="#i-close"/></svg></button></div>
+    <p class="dialogIntro">Extract your project into a new local folder and start editing.</p>
+    <form id="zipForm"><label for="zipFile">Project archive</label><input id="zipFile" type="file" autofocus accept=".zip,application/zip" required><p id="zipName" class="fieldHint">Choose a ZIP file, up to 46 MB.</p><div class="dialogActions"><button id="openZip" class="primary" type="submit" disabled>Import project<svg aria-hidden="true" class="icon"><use href="#i-arrow"/></svg></button></div></form>
+    <p class="dialogMessage message" role="status" aria-live="polite" hidden></p>
+  </dialog>
+  <dialog id="githubDialog" aria-labelledby="githubTitle">
+    <div class="dialogHeading"><div><span class="eyebrow">CLONE A PROJECT</span><h2 id="githubTitle">Open from GitHub</h2></div><button type="button" class="closeDialog" data-close aria-label="Close"><svg aria-hidden="true" class="icon"><use href="#i-close"/></svg></button></div>
+    <p class="dialogIntro">Create a local copy of a repository containing your LaTeX project.</p>
+    <div class="githubAccountRow"><span id="githubAccount">Your repositories</span><button id="refreshGithub" type="button"><svg aria-hidden="true" class="icon"><use href="#i-refresh"/></svg>Refresh</button></div>
+    <label class="repoSearch" for="githubSearch"><svg aria-hidden="true" class="icon"><use href="#i-search"/></svg><input id="githubSearch" type="search" autofocus placeholder="Search repositories…" aria-label="Search repositories" autocomplete="off" spellcheck="false"></label>
+    <p id="githubRepoStatus" class="fieldHint" role="status" aria-live="polite">Loading repositories…</p>
+    <ul id="githubRepos" class="githubRepos" aria-label="GitHub repositories" aria-busy="false" hidden></ul>
+    <p id="githubRepoEmpty" class="repoEmpty" hidden></p>
+    <details id="githubUrlOption" class="githubUrlOption"><summary>Clone using a repository URL</summary>
+      <form id="githubForm"><label for="githubUrl">Repository URL</label><input id="githubUrl" type="url" placeholder="https://github.com/owner/repository" autocomplete="url" spellcheck="false" required><div class="dialogActions"><button id="openGithub" class="primary" type="submit">Clone and open<svg aria-hidden="true" class="icon"><use href="#i-arrow"/></svg></button></div></form>
+    </details>
+    <p class="dialogMessage message" role="status" aria-live="polite" hidden></p>
+  </dialog>
+  <dialog id="templateDialog" aria-labelledby="templateTitle">
+    <div class="dialogHeading"><div><span class="eyebrow">A NEW BEGINNING</span><h2 id="templateTitle">Create a project</h2></div><button type="button" class="closeDialog" data-close aria-label="Close"><svg aria-hidden="true" class="icon"><use href="#i-close"/></svg></button></div>
+    <p class="dialogIntro">Start your paper or presentation with a ready-to-use LaTeX template.</p>
+    <form id="templateForm"><label for="projectName">Project name <span class="optionalText">Optional</span></label><input id="projectName" type="text" autofocus placeholder="My next paper" autocomplete="off"><label for="template">Template</label><select id="template"><option value="article">Plain article</option><optgroup label="Conference papers"><option value="acm">ACM</option><option value="ieee">IEEE</option><option value="lncs">Springer LNCS</option></optgroup><optgroup label="Journal articles"><option value="elsevier">Elsevier</option></optgroup><optgroup label="Presentations"><option value="beamer">Beamer slides</option></optgroup></select><p class="fieldHint">Saved in your local projects folder.</p><div class="dialogActions"><button id="newProject" class="primary" type="submit">Create project<svg aria-hidden="true" class="icon"><use href="#i-plus"/></svg></button></div></form>
+    <p class="dialogMessage message" role="status" aria-live="polite" hidden></p>
+  </dialog>
+  <script type="module" src="/static/welcome.js"></script>
+</body>
+</html>

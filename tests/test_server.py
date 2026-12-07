@@ -867,6 +867,49 @@ class RequestChecks(ServerCase):
         self.assertEqual(self.get('/api/files', headers={'Host': f'my-laptop.lan:{self.port}'})[0], 200)
 
 
+class ProjectChooserLaunch(unittest.TestCase):
+    def test_custom_host_is_allowed_without_a_project(self):
+        for host, wildcard in [('192.0.2.10', False), ('0.0.0.0', True), ('::', True)]:
+            with self.subTest(host=host), patch.multiple(server, ROOT=None, ALLOWED_HOSTS=set(), ANY_HOST=False,
+                                                       SHELL_ESCAPE=False, PROJECT_OPTIONS={}, NO_INITIAL_COMPILE=False), \
+                    patch.object(server, 'make_server') as make_server, patch('builtins.print'):
+                make_server.return_value.server_address = (host, 8765)
+                server.main(['--host', host, '--no-initial-compile'])
+                self.assertIn(host, server.ALLOWED_HOSTS)
+                self.assertEqual(server.ANY_HOST, wildcard)
+
+    def test_shell_escape_warning_is_shown_before_selecting_a_project(self):
+        with patch.multiple(server, ROOT=None, ALLOWED_HOSTS=set(), ANY_HOST=False,
+                            SHELL_ESCAPE=False, PROJECT_OPTIONS={}, NO_INITIAL_COMPILE=False), \
+                patch.object(server, 'make_server') as make_server, patch('builtins.print') as output:
+            make_server.return_value.server_address = ('127.0.0.1', 8765)
+            server.main(['--shell-escape', '--no-initial-compile'])
+            self.assertTrue(any('--shell-escape lets this project run programs' in str(call) for call in output.call_args_list))
+
+
+class GitHubProjects(ServerCase):
+    def test_repositories_are_available_without_an_open_project(self):
+        with patch.object(server, 'ROOT', None), \
+                patch.object(server.github, 'repositories', return_value={'account': 'writer', 'repositories': []}):
+            code, data, _ = self.post('/api/project/github/repos')
+        self.assertEqual(code, 200)
+        self.assertEqual(data, {'account': 'writer', 'repositories': []})
+
+    def test_discovery_requires_same_origin_json_post(self):
+        with patch.object(server.github, 'repositories') as repos:
+            self.assertEqual(self.get('/api/project/github/repos')[0], 404)
+            self.assertEqual(self.post('/api/project/github/repos', headers={'Origin': 'https://other.test'})[0], 403)
+            self.assertEqual(self.request('POST', '/api/project/github/repos', body='{}',
+                                          headers={'Content-Type': 'text/plain'})[0], 403)
+            repos.assert_not_called()
+
+    def test_discovery_errors_return_json(self):
+        with patch.object(server.github, 'repositories', side_effect=server.github.GitHubError('Sign in first')):
+            code, data, _ = self.post('/api/project/github/repos')
+        self.assertEqual(code, 400)
+        self.assertEqual(data, {'error': 'Sign in first'})
+
+
 class Ports(unittest.TestCase):
     def test_next_free_port_is_used(self):
         a = server.make_server('127.0.0.1', None)

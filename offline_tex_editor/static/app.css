@@ -70,6 +70,9 @@ input[type="text"], input[type="password"], input:not([type]), textarea { font: 
 header { display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: var(--panel);
          border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 header .title { font-weight: 600; margin-right: 4px; }
+.openProject { display: inline-block; padding: 4px 9px; border: 1px solid var(--line); border-radius: 6px;
+               color: var(--ink); background: var(--panel); text-decoration: none; white-space: nowrap; }
+.openProject:hover { border-color: var(--accent); color: var(--accent); }
 #mainDoc { font-family: ui-monospace, monospace; font-size: 12px; }
 #pageNav { display: inline-flex; gap: 4px; align-items: center; color: var(--muted); font-variant-numeric: tabular-nums; }
 #pageNum { width: 3.2em; padding: 3px 4px; text-align: center; background: var(--panel); }
