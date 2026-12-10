@@ -369,9 +369,9 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
 .mathPreview .katex-display { margin: 0; }
 .mathErr { color: var(--err); font: 12px system-ui, sans-serif; margin-top: 4px; white-space: normal; }
 
-/* Dark PDF pages: invert the colours, then turn the hues back so blue links and red text keep their colour. */
-#pdf.dark .page { background: #1a1a1a; }
-#pdf.dark .page canvas { filter: invert(.9) hue-rotate(180deg); }
+/* PDF palettes affect only the preview canvas. Classic dark uses hue-corrected inversion. */
+#pdf.themed .page { background: var(--pdf-paper, #1a1a1a); }
+#pdf.themed .page canvas { filter: var(--pdf-filter, invert(.9) hue-rotate(180deg)); }
 .mark { position: absolute; left: 0; right: 0; height: 18px; background: var(--hl); pointer-events: none; transition: opacity 1.2s; z-index: 3; }
 #pdfEmpty { color: var(--muted); padding: 40px; text-align: center; }
 #pdfFind { position: absolute; top: 8px; right: 20px; z-index: 6; display: flex; gap: 4px; align-items: center; padding: 4px;
@@ -414,3 +414,24 @@ footer .bar b.e { color: var(--err); } footer .bar b.w { color: var(--warn); }
   #side { border-bottom: 1px solid var(--line); }
   #sideSplit, #split { display: none; }
 }
+
+/* Palette-aware syntax, including modes whose vendor rules otherwise win. */
+.cm-s-default .cm-comment { color: var(--comment, #8a8f98); }
+.cm-s-default .cm-keyword { color: var(--keyword, #b5179e); }
+.cm-s-default .cm-bracket { color: var(--bracket, #9b5de5); }
+.cm-s-default .cm-atom, .cm-s-default .cm-number { color: var(--number, #2a9d8f); }
+.cm-s-default .cm-string, .cm-s-default .cm-string-2 { color: var(--string, #a11); }
+.cm-s-default .cm-tag, .cm-s-default .cm-builtin, .cm-s-default .cm-def { color: var(--info); }
+#themeSelect, #pdfThemeSelect { max-width: 175px; }
+#pdfDarkBtn { display: inline-flex; align-items: center; justify-content: center; }
+#pdfDarkBtn[aria-pressed="true"], #themeBtn[aria-pressed="true"] { background: var(--sel); color: var(--accent); border-color: var(--accent); }
+header :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.cm-s-default .cm-variable-2, .cm-s-default .cm-link { color: var(--info); }
+.cm-s-default .cm-variable-3, .cm-s-default .cm-type { color: var(--string, #085); }
+.cm-s-default .cm-meta, .cm-s-default .cm-qualifier { color: var(--muted); }
+.cm-s-default .cm-attribute { color: var(--number, #00c); }
+.cm-s-default .cm-header { color: var(--info); }
+.cm-s-default .cm-error { color: var(--err); }
+
+.appearanceControl { display: inline-flex; align-items: center; gap: 4px; }

@@ -35,7 +35,7 @@ In scope, for example:
 - the WebDAV password being written to disk, sent over plain http, or sent to any address other than the one the user
   entered;
 - ways around the page's Content-Security-Policy;
-- AI requests or configured commands running without `--ai` and an explicit Generate action, generated text
+- AI requests or configured commands running with `--no-ai` or without an explicit AI action, generated text
   executing scripts in the page, or a suggestion overwriting changed source without review;
 - local-model HTTP connections reaching non-loopback addresses through proxies or redirects, or CLI login
   credentials being collected or exposed by the editor.

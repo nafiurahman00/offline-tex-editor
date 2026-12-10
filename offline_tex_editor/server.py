@@ -99,7 +99,7 @@ reset_compile_state()
 
 
 def configure(root, main=None, jobname=None, host='127.0.0.1', engine='auto', shell_escape=False, timeout=600,
-              ai_enabled=False, ai_config=None):
+              ai_enabled=True, ai_config=None):
     """Set the project and options. Called by main() and by the tests. Raises ValueError for a bad --root/--main."""
     global ROOT, MAIN, JOB, ENGINE, SHELL_ESCAPE, TIMEOUT, ALLOWED_HOSTS, ANY_HOST, ai_manager
     new_root = Path(root).expanduser().resolve()
@@ -1494,7 +1494,11 @@ def main(argv=None):
     ap.add_argument('--no-initial-compile', action='store_true')
     ap.add_argument('--grammar', action='store_true',
                     help='enable local grammar and spelling checks (installed package or neighboring offline-grammar-checker checkout)')
-    ap.add_argument('--ai', action='store_true', help='enable AI suggestions using local models or installed AI harnesses')
+    ai_flags = ap.add_mutually_exclusive_group()
+    ai_flags.add_argument('--ai', dest='ai', action='store_true', default=True,
+                          help='enable AI suggestions (default; requests run only on explicit actions)')
+    ai_flags.add_argument('--no-ai', dest='ai', action='store_false',
+                          help='disable AI suggestions and provider configuration')
     ap.add_argument('--ai-config', type=Path, help='AI provider configuration file (default: user configuration directory)')
     ap.add_argument('--new', choices=project.TEMPLATES, metavar='TEMPLATE',
                     help='start a new project in --root from a template: ' + ', '.join(project.TEMPLATES))

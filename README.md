@@ -7,7 +7,7 @@ Fully offline: no accounts, no cloud, no internet connection needed. It runs as 
 and goes online only when you sync with GitHub, share the project through WebDAV, or explicitly use an optional
 cloud AI harness. Local AI models can run offline too.
 
-![The editor with LaTeX source on the left and the compiled PDF on the right](https://offline-tex-editor.github.io/assets/editor.jpg)
+![The editor welcome page: open a folder, ZIP or GitHub repository, or start a new project](https://offline-tex-editor.github.io/assets/welcome.jpg)
 
 ## Highlights
 
@@ -114,6 +114,8 @@ TeX installation, so reports are welcome.
 
 ## Features
 
+![The editor with LaTeX source on the left and the compiled PDF on the right](https://offline-tex-editor.github.io/assets/editor.jpg)
+
 **Writing**
 - LaTeX editor with tabs for open files, syntax highlighting, bracket matching, go to line, and comment toggling
   (Ctrl/Cmd+/)
@@ -136,6 +138,12 @@ TeX installation, so reports are welcome.
 - Spell check with your browser's dictionary, which skips LaTeX commands (turn it on in ⚙)
 - Files changed by other programs reload automatically; saving over a newer version on disk asks first. Encodings
   (UTF-8 or Latin-1) and line endings (LF or CRLF) are kept as they are
+
+**Appearance**
+- Choose System, Light, or 37 bundled dark editor palettes in the top bar, including VS Code–inspired
+  Catppuccin, Tokyo Night, Dracula, Nord, GitHub, Gruvbox, Monokai, and more. Editor and PDF palettes are
+  saved independently and work fully offline. Eight warm light palettes are also available: Warm Linen,
+  Sandstone, Parchment, Latte, Ivory, Solarized Light, Rosé Pine Dawn, and Everforest Light. The ◐ button returns to your last chosen dark palette.
 
 **Grammar and spelling (optional)**
 - With the [grammar checker](#grammar-checker) installed and `--grammar`: grammar and spelling suggestions for the
@@ -188,7 +196,8 @@ TeX installation, so reports are welcome.
 - [Split and Separate views](#view-options): keep the editor and PDF side by side, or switch between
   Editor and PDF tabs without losing unsaved edits or scroll positions
 - Preview that keeps its scroll position across recompiles; zoom and page navigation
-- Dark PDF pages (in ⚙), to go with the dark theme: light text on dark pages. Pictures in the PDF are inverted too
+- Dark PDF pages: use the document icon in the top bar to toggle, and the adjacent selector to choose from
+  37 dark and eight warm beige palettes, Classic Light, classic inversion, or Match editor. Pictures are recolored too; downloaded PDFs are unchanged.
 - Find in the PDF (Ctrl/Cmd+F when the editor is not focused): finds words split by ligatures, line breaks and
   hyphenation. PDF text can be selected and copied
 - SyncTeX: double-click the PDF to jump to the source, or press Ctrl/Cmd+J to find the cursor in the PDF
@@ -229,6 +238,17 @@ TeX installation, so reports are welcome.
   asking to rename one (on Linux they are synced, with a warning for teammates on the other systems)
 
 ## What's new
+
+### 0.5.0 (2026-12-10)
+
+- **Editor and PDF themes**: 37 dark palettes and eight warm light palettes, with independent saved choices.
+  The top-bar document icon toggles PDF page colors; choose Classic Light, classic inversion or Match editor.
+  Preview colors do not change downloaded PDFs.
+- **AI assistance** is enabled at startup, with local models and installed harnesses, inline review and undo.
+  Requests still require an explicit AI action. Use `--no-ai` to disable it.
+- **Project welcome screen**: open a folder or ZIP, browse GitHub repositories, or start from a bundled template.
+- **Math preview** at the cursor, using the project's own macros, and spreadsheet tables pasted as LaTeX.
+- **Before you submit** checks in the Download panel, and a PDF of changes since a Git commit using latexdiff.
 
 ### 0.4.0 (2026-12-01)
 
@@ -314,8 +334,9 @@ TeX installation, so reports are welcome.
 | `--open` | off | open the editor in your browser |
 | `--no-initial-compile` | off | skip the compile at start-up |
 | `--grammar` | off | turn on the optional [grammar checker](#grammar-checker), installed separately |
-| `--ai` | off | enable [AI assistance](#ai-assistance) with local models or installed harnesses |
-| `--ai-config FILE` | user configuration directory | file for saved AI connections; used with `--ai` |
+| `--ai` | on | enable [AI assistance](#ai-assistance) with local models or installed harnesses |
+| `--no-ai` | | disable AI assistance and provider configuration |
+| `--ai-config FILE` | user configuration directory | file for saved AI connections |
 | `--webdav URL` | | get the project from this WebDAV folder first (or send it there), and stay connected to it |
 | `--webdav-user NAME` | | user name for `--webdav`; the password is asked for, unless it is in `~/.netrc` |
 | `--version` | | print the version |
@@ -404,10 +425,11 @@ covers the setup with pipx, Windows, updating, and troubleshooting.
 
 ## AI assistance
 
-AI is optional and disabled by default. Start the editor with:
+The AI panel is enabled by default. Requests run only when you ask for an AI action; starting the editor,
+editing and compiling do not contact a provider. Use `--no-ai` to disable AI assistance. Start normally with:
 
 ```bash
-offline-tex-editor --root path/to/your/project --ai --open
+offline-tex-editor --root path/to/your/project --open
 ```
 
 Open **AI** in the sidebar. Choose a connection and press **Configure**, or **Add connection** to keep several
@@ -505,7 +527,7 @@ opening a source file, double-clicking the PDF, or showing an edit conflict reve
 The editor is meant for one person on their own machine. It has no login, so:
 
 - **Keep the default `--host 127.0.0.1`.** The Git panel can push with your credentials and the WebDAV panel can
-  sync with your password; with `--ai`, the AI panel can run configured harnesses. Anyone who can reach the port can
+  sync with your password; unless disabled with `--no-ai`, the AI panel can run configured harnesses. Anyone who can reach the port can
   use them. Binding to another address prints a warning; put something with authentication in front of
   it if you need remote access.
 - File operations stay inside the project folder, never touch `.git/` or `build/`, and only open or create

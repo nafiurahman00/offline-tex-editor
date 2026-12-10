@@ -15,17 +15,9 @@ import './webdav.js';
 import './tools.js';
 import './downloads.js';
 import './ai.js';
+import './appearance.js';
 
 app.project = project;
-
-// ---------- theme ----------
-const applyTheme = t => { if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; };
-applyTheme(store.get('theme', null));
-$('themeBtn').onclick = () => {
-  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
-  const cur = document.documentElement.dataset.theme || (dark ? 'dark' : 'light');
-  const next = cur === 'dark' ? 'light' : 'dark'; applyTheme(next); store.set('theme', next);
-};
 
 // ---------- side panels ----------
 export function showTab(t) {

@@ -1,4 +1,4 @@
-"""Opt-in AI suggestions. Standard library only; never writes a project's sources.
+"""User-requested AI suggestions. Standard library only; never writes a project's sources.
 
 Local HTTP providers talk only to loopback, without proxies or redirects. Harnesses
 receive a prompt on stdin in a temporary working directory, using their own login.

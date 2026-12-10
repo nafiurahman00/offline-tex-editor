@@ -1,3 +1,5 @@
+import { applyTheme } from './themes.js';
+
 const $ = id => document.getElementById(id);
 let busy = false;
 let githubLoading = false;
@@ -6,7 +8,7 @@ let githubRepositories = null;
 // Follow the theme chosen in the editor without loading anything from the network.
 try {
   const theme = JSON.parse(localStorage.getItem('theme'));
-  if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+  applyTheme(theme);
 } catch {}
 
 function icon(name) {

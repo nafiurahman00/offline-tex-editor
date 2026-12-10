@@ -40,7 +40,14 @@ const { chromium } = require('playwright');
       ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) });
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }), errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    const wait = (fn, arg) => page.waitForFunction(fn, arg, { timeout: 10000 });
+    // Poll through evaluate, like the other browser suites, without unsafe-eval under the page's CSP.
+    const wait = async (fn, arg) => {
+      for (let n = 0; n < 200; n++) {
+        if (await page.evaluate(fn, arg)) return;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      throw new Error(`Timed out: ${fn}`);
+    };
     await page.goto(url);
     await wait(async () => {
       const { state } = await import('/static/util.js');

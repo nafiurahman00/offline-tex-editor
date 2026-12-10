@@ -47,7 +47,14 @@
   <button id="findBtn" title="Find in the PDF (Ctrl/Cmd+F when the editor is not focused)">Find</button>
   <button id="changesBtn" title="Source changes in the latest compile that changed something">Changes</button>
   <button id="toolsBtn" title="Settings and tools" aria-haspopup="dialog" aria-expanded="false">⚙</button>
-  <button id="themeBtn" title="Toggle light/dark">◐</button>
+  <span class="appearanceControl" role="group" aria-label="Editor appearance">
+    <button id="themeBtn" title="Toggle light/dark" aria-label="Toggle dark editor theme">◐</button>
+    <select id="themeSelect" aria-label="Editor theme" title="Editor theme"></select>
+  </span>
+  <span class="appearanceControl" role="group" aria-label="PDF appearance">
+    <button id="pdfDarkBtn" title="Enable dark PDF pages" aria-label="Toggle PDF page theme" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-tex"/></svg></button>
+    <select id="pdfThemeSelect" aria-label="PDF page theme" title="PDF page theme"></select>
+  </span>
   <button class="danger" id="stopBtn" title="Stop the running compile" hidden>Stop</button>
   <button class="primary" id="compileBtn" title="Ctrl/Cmd+Enter">Recompile</button>
 </header>
@@ -158,7 +165,7 @@
     <div id="aiPane" class="pane" role="tabpanel" aria-label="AI" hidden>
       <div class="paneHead"><h2>AI assistant</h2></div>
       <div class="scroll aiOptions">
-        <p id="aiDisabled" class="note" hidden>Restart the editor with <code>--ai</code> to enable AI suggestions.</p>
+        <p id="aiDisabled" class="note" hidden>AI is disabled by <code>--no-ai</code>. Restart without that option to enable suggestions.</p>
         <div id="aiControls" hidden>
           <label class="field">Connection <select id="aiProvider" aria-label="AI connection"></select></label>
           <div class="row"><button id="aiNew">Add connection</button><button id="aiConfigure">Configure</button></div>

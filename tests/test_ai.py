@@ -50,7 +50,7 @@ class AITests(unittest.TestCase):
     def request(self, **kw):
         return dict(provider='ollama', action='rewrite', path='main.tex', text='They is clear.', **kw)
 
-    def test_opt_in_and_global_profiles(self):
+    def test_disabled_mode_and_global_profiles(self):
         disabled = ai.Manager(False, self.config)
         self.assertEqual(disabled.providers(), {'enabled': False, 'providers': []})
         with self.assertRaisesRegex(ai.AIError, '--ai'):
@@ -175,6 +175,25 @@ class AITests(unittest.TestCase):
                 self.assertEqual(cmd[-1], '-')
 
 
+class AIStartup(unittest.TestCase):
+    def test_default_and_explicit_cli_modes(self):
+        for flags, enabled in [([], True), (['--ai'], True), (['--no-ai'], False)]:
+            with self.subTest(flags=flags), patch.object(server, 'run_editor') as run:
+                server.main(flags)
+                self.assertEqual(run.call_args.args[0].ai, enabled)
+
+    def test_default_configuration_does_not_contact_a_provider(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(ai, 'run_http') as http_call, \
+                patch.object(ai.subprocess, 'Popen') as popen:
+            Path(root, 'main.tex').write_text('Hello', encoding='utf-8')
+            server.configure(Path(root), ai_config=Path(root) / 'ai.json')
+            self.assertTrue(server.ai_manager.providers()['enabled'])
+            self.assertIsNone(server.ai_manager.job)
+            http_call.assert_not_called()
+            popen.assert_not_called()
+            self.assertFalse(Path(root, 'ai.json').exists())
+
+
 class AIAPI(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -222,7 +241,7 @@ class AIAPI(unittest.TestCase):
         self.assertNotEqual(code, 200)
 
     def test_disabled_api_never_runs_provider(self):
-        server.configure(self.root)
+        server.configure(self.root, ai_enabled=False)
         code, data = self.call('GET', '/api/ai/providers')
         self.assertEqual((code, data['enabled']), (200, False))
         code, data = self.call('POST', '/api/ai/request', {})

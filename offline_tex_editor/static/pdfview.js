@@ -134,11 +134,6 @@ export async function pdfFacts() {
   } finally { doc.destroy(); }
 }
 
-// ---------- dark pages ----------
-function setPdfDark(on) { $('pdf').classList.toggle('dark', on); $('pdfDarkChk').checked = on; store.set('pdfDark', on); }
-$('pdfDarkChk').onchange = () => setPdfDark($('pdfDarkChk').checked);
-setPdfDark(store.get('pdfDark', false));
-
 $('zoomIn').onclick = () => { app.showPdf(); zoom = Math.min(4, zoom * 1.15); store.set('zoom', zoom); loadPdf(); };
 $('zoomOut').onclick = () => { app.showPdf(); zoom = Math.max(0.3, zoom / 1.15); store.set('zoom', zoom); loadPdf(); };
 const refitPdf = debounce(() => {

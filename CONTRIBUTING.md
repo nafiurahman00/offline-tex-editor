@@ -24,8 +24,8 @@ These keep the editor easy to install and audit:
 - **No build step** for the front end: `index.html`, `static/app.css` and the ES modules in `static/` are served as
   they are. No inline scripts (the page's Content-Security-Policy forbids them).
 - **Fully offline.** No CDN, fonts, analytics or any other network access from the page (the server reaches the
-  network only for git remotes, the WebDAV folder the user connects, and AI explicitly enabled with `--ai`).
-  AI connections must remain opt-in; no automatic requests on editing or compiling. Third-party code goes in
+  network only for git remotes, the WebDAV folder the user connects, and AI actions explicitly requested by the user).
+  AI is enabled by default and can be disabled with `--no-ai`; no automatic provider requests on startup, editing or compiling. Third-party code goes in
   `offline_tex_editor/vendor/`, unmodified, with its license, version and SHA-256 recorded in
   [vendor/README.md](offline_tex_editor/vendor/README.md).
 - **Local and single-user.** Keep the request checks in `Handler.refused()`, the path checks in `safe()`,

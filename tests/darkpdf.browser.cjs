@@ -49,6 +49,8 @@ const { chromium } = require('playwright');
     await page.goto(url);
     await wait(async () => (await import('/static/util.js')).state.current === 'main.tex');
     await page.locator('#auto').uncheck(); await rendered();
+    // Let the initial 300 ms resize debounce settle before dragging a text selection.
+    await page.waitForTimeout(400); await rendered();
 
     // Off by default, with the trade-off explained beside the setting.
     await page.locator('#toolsBtn').click();
@@ -90,6 +92,75 @@ const { chromium } = require('playwright');
     assert.match(await filter(), /invert/);
     assert.equal(await page.locator('#pdfDarkChk').isChecked(), true);
 
+    // Every bundled palette applies independently to the editor and PDF.
+    const themes = await page.evaluate(async () => (await import('/static/themes.js')).themes);
+    assert.equal(themes.length, 45);
+    for (const theme of themes) {
+      await page.locator('#themeSelect').selectOption(theme.id);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme.id);
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), theme.mode || 'dark');
+      await page.locator('#pdfThemeSelect').selectOption(theme.id);
+      assert.match(await filter(), /pdfPalette/);
+      assert.equal(await page.locator('#pdf').evaluate(p => p.style.getPropertyValue('--pdf-paper')), theme.colors[1]);
+    }
+    // System responds to OS changes, and Light clears the previous palette.
+    await page.locator('#themeSelect').selectOption('system');
+    await page.emulateMedia({ colorScheme: 'light' });
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'light');
+    await page.locator('#pdfThemeSelect').selectOption('editor');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await wait(() => document.querySelector('#pdf').style.getPropertyValue('--pdf-paper') === '#1b1f26');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'dark');
+    await page.locator('#themeSelect').selectOption('light');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'light');
+    assert.equal(await page.locator('#pdfThemeSelect').inputValue(), 'editor');
+    await page.locator('#themeSelect').selectOption('catppuccin-mocha');
+    await page.locator('#pdfThemeSelect').selectOption('editor');
+    await page.locator('#themeSelect').selectOption('nord');
+    assert.equal(await page.locator('#pdf').evaluate(p => p.style.getPropertyValue('--pdf-paper')), '#3b4252');
+    await page.locator('#themeBtn').click();
+    assert.equal(await page.locator('#themeSelect').inputValue(), 'light');
+    await page.locator('#themeBtn').click();
+    assert.equal(await page.locator('#themeSelect').inputValue(), 'nord');
+    await page.reload(); await rendered();
+    assert.equal(await page.locator('#themeSelect').inputValue(), 'nord');
+    assert.equal(await page.locator('#pdfThemeSelect').inputValue(), 'editor');
+    await page.locator('#pdfDarkBtn').click();
+    assert.equal(await filter(), 'none');
+    assert.equal(await page.locator('#pdfDarkBtn').getAttribute('aria-pressed'), 'false');
+    await page.locator('#pdfDarkBtn').click();
+    assert.match(await filter(), /pdfPalette/);
+
+    // Beige is light mode even under a dark OS preference, and survives toggles/reloads.
+    await page.locator('#themeSelect').selectOption('warm-linen');
+    await page.locator('#pdfThemeSelect').selectOption('editor');
+    assert.equal(await page.locator('#pdf').evaluate(p => p.style.getPropertyValue('--pdf-paper')), '#f7f4ed');
+    assert.equal(await page.locator('#pdfDarkChk').isChecked(), false);
+    await page.locator('#pdfDarkBtn').click();
+    assert.equal(await filter(), 'none');
+    await page.locator('#pdfDarkBtn').click();
+    assert.equal(await page.locator('#pdfThemeSelect').inputValue(), 'editor');
+    assert.equal(await page.locator('#pdf').evaluate(p => p.style.getPropertyValue('--pdf-paper')), '#f7f4ed');
+    await page.locator('#themeBtn').click();
+    assert.equal(await page.locator('#themeSelect').inputValue(), 'nord');
+    await page.locator('#themeBtn').click();
+    assert.equal(await page.locator('#themeSelect').inputValue(), 'warm-linen');
+    await page.locator('#pdfThemeSelect').selectOption('parchment');
+    await page.reload(); await rendered();
+    assert.equal(await page.locator('#pdfThemeSelect').inputValue(), 'parchment');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'light');
+    await page.locator('#pdfThemeSelect').selectOption('light');
+    assert.equal(await filter(), 'none');
+    assert.equal(await page.locator('#pdfDarkBtn').getAttribute('aria-pressed'), 'false');
+    await page.reload(); await rendered();
+    assert.equal(await page.locator('#pdfThemeSelect').inputValue(), 'light');
+    assert.equal(await filter(), 'none');
+    await page.locator('#pdfDarkBtn').click();
+    assert.equal(await page.locator('#pdfThemeSelect').inputValue(), 'parchment');
+    assert.match(await filter(), /pdfPalette/);
+
+    if (process.env.DARK_TEST_SCREENSHOT) await page.screenshot({ path: process.env.DARK_TEST_SCREENSHOT });
+
     // Only the preview changes: the downloaded PDF is the compiled file.
     await page.locator('#sideTabs [data-tab="download"]').click();
     const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#downloadPdfBtn').click()]);
@@ -97,10 +168,15 @@ const { chromium } = require('playwright');
     await download.saveAs(saved);
     assert.ok(fs.readFileSync(saved).equals(fs.readFileSync(path.join(root, 'build', 'main.pdf'))));
 
-    await page.locator('#toolsBtn').click(); await page.getByLabel('Dark PDF pages').uncheck();
+    await page.locator('#toolsBtn').click(); await page.getByLabel('Dark PDF pages').check();
+    assert.match(await filter(), /invert/);
+    await page.getByLabel('Dark PDF pages').uncheck();
     assert.equal(await filter(), 'none');
+    await page.goto(url + '/welcome');
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'warm-linen');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'light');
     assert.deepEqual(errors, []); assert.deepEqual(external, []);
-    console.log('Browser passed: dark PDF pages off by default, text selection, PDF find and SyncTeX both ways on dark pages, kept across recompiles and reloads, downloaded PDF unchanged.');
+    console.log('Browser passed: 45 editor/PDF palettes, Classic Light and beige, matching and independent themes, top-bar toggle, persistence, text selection, PDF find, SyncTeX, and unchanged downloads.');
   } finally {
     if (browser) await browser.close();
     if (server.exitCode === null && server.signalCode === null) {

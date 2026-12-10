@@ -27,7 +27,7 @@ const { chromium } = require('playwright');
   await new Promise(resolve => model.listen(0, '127.0.0.1', resolve));
   const port = process.env.AI_TEST_PORT || '8993', url = `http://127.0.0.1:${port}`;
   const server = spawn('python3', ['-m', 'offline_tex_editor', '--root', root, '--port', port,
-    '--no-initial-compile', '--ai', '--ai-config', path.join(root, 'private', 'ai.json')],
+    '--no-initial-compile', '--ai-config', path.join(root, 'private', 'ai.json')],
   { cwd: path.resolve(__dirname, '..'), stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '', browser;
   server.stdout.on('data', d => { output += d; }); server.stderr.on('data', d => { output += d; });

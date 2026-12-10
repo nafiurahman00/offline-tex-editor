@@ -59,6 +59,7 @@ class Site(unittest.TestCase):
             self.assertIn('git clone', page)
             # the README's absolute image links, made local, as numbered figures with their size and a content stamp
             shots = re.findall(rf'\]\({re.escape(CONFIG["site_url"])}assets/([^)]+)\)', readme)
+            self.assertEqual(shots[0], 'welcome.jpg')
             self.assertIn('editor.jpg', shots)
             for n, name in enumerate(shots, 1):
                 self.assertRegex(page, rf'src="assets/{re.escape(name)}\?v=[0-9a-f]{{10}}"[^>]* width="\d+" height="\d+"')
