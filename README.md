@@ -11,21 +11,30 @@ cloud AI harness. Local AI models can run offline too.
 
 ## Highlights
 
-- **Optional AI assistance.** Connect a local model, Claude Code, Codex, or another installed harness to rewrite
-  selected text, explain LaTeX, or suggest fixes for compile errors. Review suggestions before applying them;
-  changes stay unsaved and can be undone. See [AI assistance](#ai-assistance)
+- **Start from a welcome screen** (new in 0.5.0). Open a folder or a ZIP, pick one of your GitHub repositories to
+  clone, or start a new paper from an ACM, IEEE, Springer LNCS or Elsevier template, or Beamer slides. Recent
+  projects are one click away. See [Run](#run)
+- **Themes for the editor and the PDF** (new in 0.5.0). 37 dark palettes, such as Catppuccin, Tokyo Night, Dracula
+  and Nord, and eight warm light ones. PDF pages can follow the editor's colors; downloaded PDFs are not changed
+- **See the math as you write** (new in 0.5.0). A preview of the formula at the cursor, with your own macros. Paste
+  cells from a spreadsheet and they go in as a LaTeX table
+- **Check before you submit** (new in 0.5.0). Find undefined references, overfull lines, leftover TODOs, the page
+  count against your limit, and what could reveal the authors in a double-blind review. Then download the PDF, the
+  sources, or a submission .zip with the `.bbl` for arXiv or a journal
+- **A marked-up PDF of your revisions** (new in 0.5.0). Pick a commit in the Git panel, such as the version you
+  submitted, and get a PDF with every change since then marked up by `latexdiff`
+- **AI assistance, when you ask for it.** Connect a local model, Claude Code, Codex, or another installed harness to
+  rewrite selected text, explain LaTeX, or suggest fixes for compile errors. Review suggestions before applying them;
+  changes stay unsaved and can be undone. Nothing is sent until you choose an AI action. See
+  [AI assistance](#ai-assistance)
+- **Grammar and spelling checks that stay on your machine.** With the optional grammar checker, the Grammar panel
+  checks the open file or the whole project, highlights each suggestion in the source, and applies fixes you can
+  undo. See [Grammar checker](#grammar-checker)
+- **Split or Separate view.** Keep the editor and the PDF side by side, or give each the whole width as Editor and
+  PDF tabs, which suits a laptop screen. See [View options](#view-options)
 - **Work on a paper as a team, over WebDAV.** Share a project through a folder on Nextcloud, ownCloud or a NAS.
   Everyone edits their own copy, offline, and presses **Sync**: edits to the same file are merged, and nothing on the
   server is overwritten by accident. See [Sharing a project over WebDAV](#sharing-a-project-over-webdav)
-- **Grammar and spelling checks that stay on your machine** (new in 0.4.0). With the optional grammar checker, the
-  Grammar panel checks the open file or the whole project, highlights each suggestion in the source, marks the files
-  that have some, and applies fixes you can undo. Nothing is sent to a cloud service. See
-  [Grammar checker](#grammar-checker)
-- **Split or Separate view** (new in 0.4.0). Keep the editor and the PDF side by side, or give each the whole width
-  as Editor and PDF tabs, which suits a laptop screen. Switching keeps unsaved edits, the cursor and scroll
-  positions. See [View options](#view-options)
-- **Ready to submit** (new in 0.4.0). Download the compiled PDF, the sources as a .zip, or a submission .zip with the
-  bibliography (`.bbl`) for arXiv or a journal, from the sidebar
 
 ## Install
 
@@ -116,6 +125,11 @@ TeX installation, so reports are welcome.
 
 ![The editor with LaTeX source on the left and the compiled PDF on the right](https://offline-tex-editor.github.io/assets/editor.jpg)
 
+**Projects**
+- A welcome screen to open a folder in place, import a ZIP, clone one of your GitHub repositories (listed through
+  the GitHub CLI, private and organization ones too) or any repository by its address, or start a new project from
+  a template: article, ACM, IEEE, Springer LNCS, Elsevier or Beamer. It remembers your recent projects
+
 **Writing**
 - LaTeX editor with tabs for open files, syntax highlighting, bracket matching, go to line, and comment toggling
   (Ctrl/Cmd+/)
@@ -130,7 +144,6 @@ TeX installation, so reports are welcome.
   `\DeclareMathOperator` definitions (by KaTeX, which comes with the editor; switch it off in ⚙). Commands from
   packages KaTeX does not know are named under the preview. KaTeX is not TeX, so the preview can differ from the
   compiled PDF in fonts, spacing and what packages provide: the PDF is what counts
-
 - Paste cells copied from Excel, LibreOffice Calc, Google Sheets or a table on a web page, and they go in as a
   `tabular`: the first row as the header, special characters such as `&` and `%` escaped, columns of numbers
   right-aligned, and booktabs rules when the document loads booktabs. Ctrl/Cmd+Z once gives the plain text instead.
@@ -143,7 +156,14 @@ TeX installation, so reports are welcome.
 - Choose System, Light, or 37 bundled dark editor palettes in the top bar, including VS Code–inspired
   Catppuccin, Tokyo Night, Dracula, Nord, GitHub, Gruvbox, Monokai, and more. Editor and PDF palettes are
   saved independently and work fully offline. Eight warm light palettes are also available: Warm Linen,
-  Sandstone, Parchment, Latte, Ivory, Solarized Light, Rosé Pine Dawn, and Everforest Light. The ◐ button returns to your last chosen dark palette.
+  Sandstone, Parchment, Latte, Ivory, Solarized Light, Rosé Pine Dawn, and Everforest Light. The ◐ button returns
+  to your last chosen dark palette
+
+**AI assistance (optional, when you ask)**
+- Rewrite a selection, make a custom edit, explain LaTeX, or fix compile errors and warnings (**Fix with AI** next to
+  each one), with a local model (Ollama, LM Studio) or an installed harness (Claude Code, Codex, your own command)
+- Suggestions are shown as a word diff in the editor to accept, decline or modify; they stay unsaved and can be
+  undone. See [AI assistance](#ai-assistance)
 
 **Grammar and spelling (optional)**
 - With the [grammar checker](#grammar-checker) installed and `--grammar`: grammar and spelling suggestions for the
@@ -197,7 +217,8 @@ TeX installation, so reports are welcome.
   Editor and PDF tabs without losing unsaved edits or scroll positions
 - Preview that keeps its scroll position across recompiles; zoom and page navigation
 - Dark PDF pages: use the document icon in the top bar to toggle, and the adjacent selector to choose from
-  37 dark and eight warm beige palettes, Classic Light, classic inversion, or Match editor. Pictures are recolored too; downloaded PDFs are unchanged.
+  37 dark and eight warm beige palettes, Classic Light, classic inversion, or Match editor. Pictures are recolored
+  too; downloaded PDFs are unchanged
 - Find in the PDF (Ctrl/Cmd+F when the editor is not focused): finds words split by ligatures, line breaks and
   hyphenation. PDF text can be selected and copied
 - SyncTeX: double-click the PDF to jump to the source, or press Ctrl/Cmd+J to find the cursor in the PDF
