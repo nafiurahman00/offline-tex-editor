@@ -72,6 +72,12 @@ markers open the thread at its text, double-click SyncTeX still works, and marke
 It requires Playwright, Chromium, `latexmk` and `synctex`; set `PDF_COMMENTS_TEST_PORT` to change its test port (9005
 by default).
 
+`node tests/suggest.browser.cjs` checks suggesting mode: turning it on (the package and author added to the main
+file), typing, Backspace, Delete and replacing marked as you type, undo, LaTeX typed in a suggestion, refused edits
+and their reasons, the card at a change, accepting and rejecting from the card and the panel, comments beside it, the
+result compiling twice, `.bib` files and Replace all refused, and the mode kept after a reload. It requires
+Playwright, Chromium and `latexmk`; set `SUGGEST_TEST_PORT` to change its test port (9007 by default).
+
 `node tests/submitcheck.browser.cjs` checks the Download panel's checks before submitting on a document with an
 undefined reference and citation, a wide line, a TODO, an author in the PDF properties, acknowledgements, a
 self-citation and a GitHub link: each is listed and opens its line, page-limit and double-blind findings are marked
