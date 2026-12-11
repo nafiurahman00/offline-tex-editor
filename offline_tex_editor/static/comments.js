@@ -433,7 +433,11 @@ async function markPdf() {
     const mark = el('button', { className: 'rvPdfMark', title: `${t.comments.length} comment${t.comments.length > 1 ? 's' : ''}: ${short(t.comments[0].text)}`,
                                 ariaLabel: 'Open the comments here', dataset: { thread: t.id },
                                 onclick: async () => { app.showTab('review'); await go(t); openInline(t.id); } }, icon('comment'));
-    mark.style.top = `${Math.max(0, spot.y * pages.scales[spot.page - 1] - 10)}px`;
+    // Threads on the same line of the PDF get markers side by side, not on top of each other.
+    const top = Math.max(0, spot.y * pages.scales[spot.page - 1] - 10);
+    const beside = [...page.querySelectorAll('.rvPdfMark')].filter(m => Math.abs(parseFloat(m.style.top) - top) < 20).length;
+    mark.style.top = `${top}px`;
+    mark.style.left = `${6 + beside * 26}px`;
     page.append(mark);
   }
 }

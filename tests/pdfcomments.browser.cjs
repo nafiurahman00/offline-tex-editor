@@ -58,6 +58,9 @@ const { chromium } = require('playwright');
     await page.locator('#auto').uncheck();
     await page.locator('#compileBtn').click();   // references resolved, and a PDF that matches the sources
     await wait(() => /compiled/.test(document.querySelector('#status').textContent), null, 2400);
+    // The newest PDF must be on screen: a PDF shown after a selection replaces the pages, and the selection with them.
+    const shown = () => wait(async () => { const { app } = await import('/static/util.js'); const s = await (await fetch('/api/status')).json(); return !app.pdf.rendering && !!s.pdf_mtime && app.pdf.mtime === s.pdf_mtime; }, null, 1200);
+    await shown();
     await wait(() => [...document.querySelectorAll('#pdf .textLayer span')].some(s => s.textContent.includes('Gaussian integral')), null, 600);
     await page.locator('#sideTabs [data-tab="review"]').click();
     await page.getByLabel('Your name').fill('Reviewer');
@@ -97,6 +100,8 @@ const { chromium } = require('playwright');
 
     // Open threads are marked in the PDF margin; a marker opens the thread at its text.
     await wait(() => document.querySelectorAll('#pdf .rvPdfMark').length === 2);
+    const boxes = await page.locator('#pdf .rvPdfMark').evaluateAll(ms => ms.map(m => m.getBoundingClientRect()));
+    assert.ok(!(Math.abs(boxes[0].top - boxes[1].top) < 20 && Math.abs(boxes[0].left - boxes[1].left) < 20), 'markers overlap');
     await page.locator(`#pdf .rvPdfMark[data-thread="${first}"]`).click();
     await wait(async () => (await import('/static/util.js')).state.current === 'main.tex' &&
                            /Which integral\?/.test(document.querySelector('.CodeMirror .rvCard')?.innerText || ''));
@@ -112,6 +117,7 @@ const { chromium } = require('playwright');
     // The markers are drawn again on a new PDF, and a resolved thread loses its marker.
     await page.locator('#compileBtn').click();
     await wait(() => /compiled/.test(document.querySelector('#status').textContent), null, 2400);
+    await shown();
     await wait(() => document.querySelectorAll('#pdf .rvPdfMark').length === 2, null, 600);
     await page.locator('#reviewList .rvThread', { hasText: 'Small?' }).locator('button[aria-label="Resolve"]').click();
     await wait(() => document.querySelectorAll('#pdf .rvPdfMark').length === 1);
