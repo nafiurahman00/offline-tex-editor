@@ -260,11 +260,13 @@ TeX installation, so reports are welcome.
 
 **Review comments**
 - Comment on any part of the text: select it and press Ctrl/Cmd+Alt+M (or **Comment on selection** in the Review
-  panel). Without a selection, the comment is on the line of the cursor. Commented text is underlined; with the
-  cursor in it, its thread is picked out in the panel
-- Reply, resolve and reopen in the **Review** panel, which lists the threads by file and line, with a filter for
-  open, resolved and all. Click a thread's place to select its text. Your name, filled in from git, is kept in this
-  browser
+  panel). Without a selection, the comment is on the line of the cursor. Commented text is underlined, and an icon
+  beside the line numbers marks the line
+- Click commented text, or its icon, to open the thread right there: read and reply, resolve it with ✓, and close it
+  with ✕ or Esc. Moving the cursor in with the keyboard never opens it over what you are writing
+- The **Review** panel lists the threads by file and line, with a filter for open, resolved and all; ✓ resolves or
+  reopens a thread and the bin deletes it. Click a thread's place to select its text. Your name, filled in from git,
+  is kept in this browser
 - A comment stays with its text when lines are added or changed around it, also when the file is changed by a
   teammate or another program. When the commented text itself is rewritten or deleted, the thread is listed under
   "Text changed or removed", with the text it was on

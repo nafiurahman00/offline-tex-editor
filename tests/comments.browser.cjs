@@ -96,17 +96,46 @@ const { chromium } = require('playwright');
     // The cursor in commented text shows its thread.
     await wait(() => !document.querySelector('#reviewList .rvThread').classList.contains('on'));   // cursor at the top
     await cursorAt('type integral');
-    await wait(() => document.querySelector('#reviewList .rvThread').classList.contains('on') &&
-                     !!document.querySelector('.CodeMirror .cm-review-on'));
+    await wait(() => document.querySelector('#reviewList .rvThread').classList.contains('on'));
 
-    // Resolve: no underline, and only under Resolved; then reopen.
-    await page.locator('#reviewList button', { hasText: 'Resolve' }).click();
+    // The thread's card at its text: a click opens it, the keyboard does not; replies and resolving work from it.
+    const card = () => page.evaluate(() => document.querySelector('.CodeMirror .rvCard')?.innerText || null);
+    // Two clicks on the same text within 400 ms are a double-click to CodeMirror, which selects a word (and opens no card).
+    const clickComment = async () => { await page.waitForTimeout(450); await page.locator('.CodeMirror .cm-review', { hasText: 'integral' }).first().click(); };
+    await cursorAt('Gaussian-type');
+    await pause(); await pause();
+    assert.equal(await card(), null);   // the cursor arrived by keyboard: no card over the text being written
+    assert.equal(await page.locator('.CodeMirror .rvGutter').count(), 1);   // the gutter icon on the commented line
+    await clickComment();
+    await wait(() => /Ada[\s\S]*Name the integral it is\?[\s\S]*The Gaussian, yes\./.test(document.querySelector('.CodeMirror .rvCard')?.innerText || ''));
+    await page.locator('.rvCard textarea[aria-label="Reply"]').fill('From the card.');
+    await page.locator('.rvCard button', { hasText: 'Reply' }).click();
+    await wait(() => /From the card\./.test(document.querySelector('.CodeMirror .rvCard')?.innerText || '') &&
+                     /From the card\./.test(document.querySelector('#reviewList').textContent));
+    await page.keyboard.press('Escape');
+    await wait(() => !document.querySelector('.CodeMirror .rvCard'));
+    await page.locator('.CodeMirror .rvGutter').click();   // the gutter icon opens it too
+    await wait(() => !!document.querySelector('.CodeMirror .rvCard'));
+    await page.locator('.rvCard button[aria-label="Close"]').click();
+    await wait(() => !document.querySelector('.CodeMirror .rvCard'));
+    await cursorAt('% Two');
+    await clickComment();
+    await wait(() => !!document.querySelector('.CodeMirror .rvCard'));
+    await cursorAt('% Two');   // moving out of the text closes it
+    await wait(() => !document.querySelector('.CodeMirror .rvCard'));
+
+    // Resolve (the ✓): no underline, no gutter icon, and only under Resolved; then reopen.
+    await clickComment();
+    await wait(() => !!document.querySelector('.CodeMirror .rvCard'));
+    await page.locator('.rvCard button[aria-label="Resolve"]').click();
+    await wait(() => !document.querySelector('.CodeMirror .rvCard'));
+    assert.equal(await page.locator('.CodeMirror .rvGutter').count(), 0);
     await wait(() => !document.querySelector('#reviewList .rvThread'));
     assert.equal(await underlined(), '');
     assert.equal(await page.locator('#reviewBadge').textContent(), '');
     await page.getByLabel('Show').selectOption('resolved');
     await wait(() => /Resolved by Ada/.test(document.querySelector('#reviewList').textContent));
-    await page.locator('#reviewList button', { hasText: 'Reopen' }).click();
+    await page.locator('#reviewList button[aria-label="Reopen"]').click();
     await page.getByLabel('Show').selectOption('open');
     await wait(() => document.querySelectorAll('#reviewList .rvThread').length === 1);
     assert.equal(await underlined(), 'Gaussian-type integral');
@@ -148,15 +177,17 @@ const { chromium } = require('playwright');
     await ours.locator('.rvComment', { hasText: 'The Gaussian, yes.' }).locator('button').click();
     await ours.locator('.rvComment', { hasText: 'The Gaussian, yes.' }).locator('button').click();   // confirm
     await wait(() => !/The Gaussian, yes\./.test(document.querySelector('#reviewList').textContent));
-    await page.locator('#reviewList .rvThread', { hasText: 'Small is fine.' }).locator('button', { hasText: 'Delete' }).click();
-    await page.locator('#reviewList .rvThread', { hasText: 'Small is fine.' }).locator('button', { hasText: 'Delete?' }).click();
+    const bin = page.locator('#reviewList .rvThread', { hasText: 'Small is fine.' }).locator('button[aria-label="Delete the thread"]');
+    await bin.click();
+    assert.equal(await page.locator('#reviewList .rvThread').count(), 2);   // the first click only asks
+    await bin.click();
     await wait(() => document.querySelectorAll('#reviewList .rvThread').length === 1);
     assert.deepEqual(threadDirs(), [thread]);
     assert.ok(fs.readdirSync(path.join(root, 'build', '.editor-trash'), { recursive: true }).some(f => String(f).endsWith('thread.json')));
     // nothing of it is in the file list
     assert.equal(await page.locator('#files [data-dir^=".comments"], #files [data-path^=".comments"]').count(), 0);
     assert.deepEqual(errors, []); assert.deepEqual(external, []);
-    console.log('Browser passed: comment on a selection with Ctrl+Alt+M, reply, underline following edits and the anchor saved, cursor showing its thread, resolve/reopen/filter, a teammate\'s comment arriving as files, reload from disk, another project\'s page refused, delete to the trash, nothing in the file list.');
+    console.log('Browser passed: comment on a selection with Ctrl+Alt+M, reply, underline following edits and the anchor saved, cursor showing its thread, the card at the text (click, gutter icon, reply, Escape, close, resolve), reopen/filter, a teammate\'s comment arriving as files, reload from disk, another project\'s page refused, delete to the trash, nothing in the file list.');
   } finally {
     if (browser) await browser.close();
     if (server.exitCode === null && server.signalCode === null) {

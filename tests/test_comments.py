@@ -153,6 +153,31 @@ class Comments(ServerCase):
             self.assertFalse(any('.comments' in n for n in zipfile.ZipFile(io.BytesIO(data)).namelist()))
 
     @unittest.skipUnless(shutil.which('git'), 'git not installed')
+    def test_through_the_git_panel(self):
+        """Comments are ordinary files to git: listed, staged and committed with the sources, and deleted too."""
+        git = lambda *a: subprocess.run(['git', '-c', 'user.name=T', '-c', 'user.email=t@example.org', *a],
+                                        cwd=self.root, check=True, capture_output=True)
+        git('init', '-q')
+        git('add', '.')
+        git('commit', '-q', '-m', 'Paper')
+        t = self.new()
+        files = {f['path']: f for f in self.get('/api/git/status')[1]['files']}
+        names = sorted(p for p in files if p.startswith('.comments/'))
+        self.assertEqual(len(names), 2)
+        self.assertTrue(all(files[p]['untracked'] for p in names))
+        self.assertEqual(self.post('/api/git/stage', {'all': True})[0], 200)
+        code, r, _ = self.post('/api/git/commit', {'message': 'Review comments'})
+        self.assertEqual(code, 200, r)
+        self.assertEqual(self.get('/api/git/status')[1]['files'], [])
+        code, d, _ = self.get('/api/git/diff?path=' + names[0] + '&staged=0')
+        self.assertEqual(code, 200, d)
+        self.post('/api/comments/delete', {'thread': t['id']})
+        # (deleted files go to build/.editor-trash/, which a project usually keeps out of git)
+        deleted = [f['path'] for f in self.get('/api/git/status')[1]['files'] if f['y'] == 'D']
+        self.assertEqual(sorted(deleted), names)
+        self.assertEqual(self.get('/api/comments')[1]['threads'], [])
+
+    @unittest.skipUnless(shutil.which('git'), 'git not installed')
     def test_name_from_git(self):
         subprocess.run(['git', 'init', '-q'], cwd=self.root, check=True)
         subprocess.run(['git', 'config', 'user.name', 'Ada Lovelace'], cwd=self.root, check=True)

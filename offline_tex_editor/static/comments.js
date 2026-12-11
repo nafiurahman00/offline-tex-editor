@@ -1,11 +1,13 @@
 // Review comments: threads of comments on parts of the sources, kept in the project's .comments/ folder (see
 // comments.py). The Review panel lists them; the commented text is underlined in the editor and found again after
 // edits (anchor.js). Teammates' comments arrive with a WebDAV sync or a git pull.
-import { $, el, app, state, project, store, api, post, setStatus, confirmClick, debounce } from './util.js';
+import { $, el, icon, app, state, project, store, api, post, setStatus, confirmClick, debounce } from './util.js';
 import { makeAnchor, findAnchor, posOf } from './anchor.js';
 
 const cm = app.cm;
-let threads = [], gitName = '', draft = null, focused = null, focusMark = null, stale = false, refreshing = null;
+let threads = [], gitName = '', draft = null, focused = null, stale = false, refreshing = null;
+let inline = null;              // { id, node }: the thread's card open at its text in the editor
+const GUTTER = 'cm-review-gutter';
 const marks = new Map();       // thread id -> { doc, mark, key }: the underline of an open thread in an open document
 const watched = new WeakSet(); // documents whose reloads from disk put the underlines back
 const saved = new Map();       // path -> text (\n line breaks) of a file with threads that is not open, until the next refresh
@@ -15,9 +17,28 @@ const textOf = doc => doc.getValue('\n');
 const indexOf = (doc, pos) => doc.getRange({ line: 0, ch: 0 }, pos, '\n').length;
 const keyOf = t => JSON.stringify(t.anchor);
 const myName = () => (store.get('reviewName', '') || gitName).trim();
-const when = iso => { const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); };
+// "Dec 11, 6:43 PM", with the year only when it is not this year (the panel is narrow).
+const when = iso => {
+  const d = new Date(iso);
+  if (isNaN(d)) return iso;
+  return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+                                       ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
+};
 const short = s => s.length > 160 ? s.slice(0, 160) + '…' : s;
 const note = text => { $('reviewNote').textContent = text || ''; };
+
+// A round badge with the first letter of a name, in a colour that is always the same for that name.
+function avatar(name) {
+  const hue = [...name].reduce((h, c) => (h * 31 + c.codePointAt(0)) % 360, 7);
+  return el('span', { className: 'rvAvatar', ariaHidden: 'true', style: `--h:${hue}` }, ([...name.trim()][0] || '?').toUpperCase());
+}
+
+// An icon button that asks for a second click before it deletes (it has no text for confirmClick to change).
+function armClick(button, action) {
+  if (button.classList.contains('armed')) { button.classList.remove('armed'); action(); return; }
+  button.classList.add('armed'); button.title = 'Click again to delete';
+  setTimeout(() => { button.classList.remove('armed'); button.title = button.dataset.title; }, 4000);
+}
 
 // ---------- the server ----------
 export function refreshComments() {
@@ -69,13 +90,71 @@ function markAll() {
     keep.add(t.id);
   }
   for (const [id, m] of marks) if (!keep.has(id)) { m.mark.clear(); marks.delete(id); }
-  showFocus();
+  showFocus(); updateGutter(); updateInline();
 }
 
+// ---------- the gutter: an icon on each line where an open thread starts ----------
+cm.setOption('gutters', ['CodeMirror-linenumbers', GUTTER]);
+function updateGutter() {
+  const doc = cm.getDoc(), lines = new Map();
+  for (const [id, m] of marks) {
+    const pos = m.doc === doc && m.mark.find();
+    if (pos && !lines.has(pos.from.line)) lines.set(pos.from.line, id);
+  }
+  cm.clearGutter(GUTTER);
+  for (const [line, id] of lines)
+    cm.setGutterMarker(line, GUTTER, el('div', { className: 'rvGutter', title: 'Comments: click to open', dataset: { thread: id } }, icon('comment')));
+}
+cm.on('gutterClick', (_cm, line, gutter) => {
+  if (gutter !== GUTTER) return;
+  const doc = cm.getDoc(), hit = [...marks].find(([, m]) => m.doc === doc && m.mark.find()?.from.line === line);
+  if (hit) openInline(hit[0]);
+});
+
+// ---------- the thread's card at its text, as in Overleaf: opened by a click, never by typing ----------
+function openInline(id) {
+  closeInline();
+  inline = { id, node: el('div', { className: 'rvCard', role: 'dialog', ariaLabel: 'Comments on this text' }) };
+  focusThread(id);
+  updateInline(true);
+}
+function closeInline() { inline?.node.remove(); inline = null; }
+function updateInline(scroll = false) {
+  if (!inline) return;
+  const t = threads.find(x => x.id === inline.id), m = marks.get(inline.id), pos = m?.doc === cm.getDoc() && m.mark.find();
+  if (!t || t.resolved || !pos) { closeInline(); return; }
+  const node = inline.node, typed = node.querySelector('textarea')?.value || '', hadFocus = node.contains(document.activeElement);
+  node.replaceChildren(
+    el('div', { className: 'rvCardHead' }, el('span', { className: 'rvCardWho' }, avatar(t.comments[0].author),
+        el('b', {}, t.comments[0].author), el('time', { dateTime: t.comments[0].time }, when(t.comments[0].time))),
+      resolveButton(t),
+      el('button', { className: 'rvIcon', title: 'Close (Esc)', ariaLabel: 'Close', onclick: () => { closeInline(); cm.focus(); } }, icon('x'))),
+    el('div', { className: 'rvText' }, t.comments[0].text),
+    ...t.comments.slice(1).map(c => commentRow(c)),
+    replyBox(t, typed));
+  node.onkeydown = e => { if (e.key === 'Escape') { e.preventDefault(); closeInline(); cm.focus(); } };
+  if (hadFocus) node.querySelector('textarea').focus();   // after a reply, so Escape still closes the card
+  const at = { line: pos.to.line, ch: pos.from.line === pos.to.line ? pos.from.ch : 0 };
+  if (!node.parentNode || scroll) cm.addWidget(at, node, scroll);
+}
+// A click in commented text opens its card; moving the cursor out of the text, or to another file, closes it.
+// Mouse-up, not click: picking out the thread redraws the line under the pointer, and then no click follows.
+cm.getWrapperElement().addEventListener('mouseup', e => {
+  if (e.button !== 0 || e.target.closest('.rvCard, .CodeMirror-gutters')) return;
+  setTimeout(() => {   // after CodeMirror has placed the cursor
+    const doc = cm.getDoc();
+    if (doc.somethingSelected()) return;
+    const here = doc.findMarksAt(doc.getCursor());
+    const hit = [...marks].find(([, m]) => m.doc === doc && here.includes(m.mark));
+    if (hit && hit[0] !== inline?.id) openInline(hit[0]);
+  }, 0);
+});
+cm.on('keydown', (_cm, e) => { if (e.key === 'Escape' && inline) closeInline(); });
+cm.on('swapDoc', () => { closeInline(); queueMicrotask(updateGutter); });
+
+// The thread at the cursor is picked out in the panel only: marking it in the editor would redraw the line under the
+// pointer in the middle of a click, which CodeMirror can take for a selection.
 function showFocus() {
-  focusMark?.clear(); focusMark = null;
-  const pos = focused && marks.get(focused)?.mark.find();
-  if (pos) focusMark = marks.get(focused).doc.markText(pos.from, pos.to, { className: 'cm-review-on' });
   document.querySelectorAll('#reviewList .rvThread').forEach(e => e.classList.toggle('on', e.dataset.thread === focused));
 }
 
@@ -89,6 +168,7 @@ function focusThread(id, scroll = true) {
 cm.on('cursorActivity', () => {
   const doc = cm.getDoc(), here = doc.findMarksAt(doc.getCursor());
   const hit = [...marks].find(([, m]) => m.doc === doc && here.includes(m.mark));
+  if (inline && hit?.[0] !== inline.id) closeInline();
   if (hit ? hit[0] !== focused : focused && marks.get(focused)?.doc === doc) focusThread(hit ? hit[0] : null);
 });
 
@@ -190,33 +270,55 @@ async function go(t) {
   focusThread(t.id, false);
 }
 
-function threadCard(t, where) {
-  const reply = el('textarea', { rows: 1, placeholder: 'Reply', ariaLabel: 'Reply',
-                                 onkeydown: e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendReply(); } } });
-  const sendReply = async () => {
+// ---------- pieces shared by the panel's cards and the card at the text ----------
+async function setResolved(t, resolved) {
+  const r = await send('/api/comments/status', { thread: t.id, resolved, author: myName() || 'someone' });
+  if (r) replace(r);
+}
+
+function resolveButton(t) {
+  const label = t.resolved ? 'Reopen' : 'Resolve';
+  return el('button', { className: 'rvIcon' + (t.resolved ? ' done' : ''), title: label, ariaLabel: label,
+                        onclick: () => setResolved(t, !t.resolved) }, icon('check'));
+}
+
+function commentRow(c, onDelete) {
+  return el('div', { className: 'rvComment' },
+    el('div', { className: 'rvMeta' }, avatar(c.author), el('b', {}, c.author), el('time', { dateTime: c.time }, when(c.time)),
+      onDelete ? el('button', { className: 'link', title: 'Delete this comment', onclick: e => onDelete(e.currentTarget) }, '×') : null),
+    el('div', { className: 'rvText' }, c.text));
+}
+
+function replyBox(t, typed = '') {
+  const reply = el('textarea', { rows: 1, placeholder: 'Reply', ariaLabel: 'Reply', value: typed,
+                                 onkeydown: e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send_(); } } });
+  const send_ = async () => {
     if (!reply.value.trim()) return;
-    if (!myName()) { note('Write your name first: it goes with your comments.'); $('reviewName').focus(); return; }
+    if (!myName()) { note('Write your name first: it goes with your comments.'); app.showTab('review'); $('reviewName').focus(); return; }
     const r = await send('/api/comments/reply', { thread: t.id, text: reply.value, author: myName() });
-    if (r) { focused = t.id; replace(r); }
+    if (r) { reply.value = ''; focused = t.id; replace(r); }
   };
+  return el('div', { className: 'rvActions' }, reply, el('button', { onclick: send_ }, 'Reply'));
+}
+
+function threadCard(t, where) {
   const del = (comment, button) => confirmClick(button, 'Delete?', async () => {
-    const r = await send('/api/comments/delete', comment ? { thread: t.id, comment } : { thread: t.id });
+    const r = await send('/api/comments/delete', { thread: t.id, comment });
     if (r) refreshComments();
   });
+  const bin = el('button', { className: 'rvIcon', title: 'Delete the thread', ariaLabel: 'Delete the thread',
+                             dataset: { title: 'Delete the thread' } }, icon('trash'));
+  bin.onclick = () => armClick(bin, async () => { if (await send('/api/comments/delete', { thread: t.id })) refreshComments(); });
   return el('article', { className: 'rvThread' + (t.resolved ? ' resolved' : '') + (t.id === focused ? ' on' : ''),
                          dataset: { thread: t.id } },
-    el('button', { className: 'link rvWhere', title: 'Show it in the source', onclick: () => go(t) },
-      where ? `${t.file}:${where.line}` : `${t.file}: the commented text was changed or removed`),
+    el('div', { className: 'rvHead' },
+      el('button', { className: 'link rvWhere', title: 'Show it in the source', onclick: () => go(t) },
+        where ? `${t.file}:${where.line}` : `${t.file}: the commented text was changed or removed`),
+      resolveButton(t), bin),
     el('blockquote', {}, short(t.anchor.quote)),
-    ...t.comments.map(c => el('div', { className: 'rvComment' },
-      el('div', { className: 'rvMeta' }, el('b', {}, c.author), el('time', { dateTime: c.time }, when(c.time)),
-        el('button', { className: 'link', title: 'Delete this comment', onclick: e => del(c.id, e.currentTarget) }, '×')),
-      el('div', { className: 'rvText' }, c.text))),
+    ...t.comments.map(c => commentRow(c, button => del(c.id, button))),
     t.resolved ? el('div', { className: 'rvMeta' }, `Resolved by ${t.resolved_by}, ${when(t.resolved_at)}`) : null,
-    el('div', { className: 'rvActions' }, reply, el('button', { onclick: sendReply }, 'Reply'),
-      el('button', { onclick: async () => { const r = await send('/api/comments/status', { thread: t.id, resolved: !t.resolved, author: myName() || 'someone' }); if (r) replace(r); } },
-        t.resolved ? 'Reopen' : 'Resolve'),
-      el('button', { className: 'link', title: 'Delete the whole thread', onclick: e => del(null, e.currentTarget) }, 'Delete')));
+    replyBox(t));
 }
 
 async function render() {
