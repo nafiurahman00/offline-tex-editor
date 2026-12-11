@@ -22,7 +22,7 @@ from urllib.parse import quote, unquote, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from offline_tex_editor import server, webdav  # noqa: E402
+from offline_tex_editor import comments, project, server, webdav  # noqa: E402
 from test_server import ServerCase, write  # noqa: E402
 
 HAVE_GIT = shutil.which('git') is not None
@@ -622,6 +622,51 @@ class Syncing(DavCase):
         self.connect(self.b)
         self.assertIn('figs/evil.tex', [s['path'] for s in self.sync(self.b)['skipped']])
         self.assertEqual(list(outside.iterdir()), [])
+
+
+class ReviewComments(DavCase):
+    """Review comments travel as files that are written once (offline_tex_editor/comments.py)."""
+
+    def safe(self, root):
+        def resolve(rel):
+            p = (root / rel).resolve()
+            if root not in p.parents:
+                raise PermissionError(rel)
+            return p
+        return resolve
+
+    def thread(self, root, thread):
+        return comments.load(root, thread, self.safe(root))
+
+    def test_replies_made_at_the_same_time_are_both_kept(self):
+        self.both()
+        anchor = {'quote': 'Line 3', 'prefix': '', 'suffix': ' of the', 'line': 3}
+        t = comments.create(self.a, 'intro.tex', anchor, 'Too long?', 'Alice', self.safe(self.a))
+        (self.a / '.comments' / t['id'] / '.leftover.json.tmp').write_text('{}')   # never synced
+        up = self.sync(self.a)['uploaded']
+        self.assertEqual(len(up), 2)
+        self.assertTrue(all(project.is_comment_file(x) for x in up))
+        self.assertEqual(self.sync(self.b)['downloaded'], up)
+        self.assertEqual(self.thread(self.b, t['id'])['comments'][0]['text'], 'Too long?')
+        # both reply, and B resolves it, before either syncs
+        comments.add(self.a, t['id'], 'comment', 'Alice', self.safe(self.a), text='Cut a sentence?')
+        comments.add(self.b, t['id'], 'comment', 'Bob', self.safe(self.b), text='Agreed.')
+        comments.add(self.b, t['id'], 'resolve', 'Bob', self.safe(self.b))
+        self.sync(self.a)
+        self.sync(self.b)
+        self.sync(self.a)
+        for root in (self.a, self.b):
+            got = self.thread(root, t['id'])
+            self.assertEqual(sorted(c['text'] for c in got['comments']), ['Agreed.', 'Cut a sentence?', 'Too long?'])
+            self.assertTrue(got['resolved'])
+            self.assertFalse(any('server copy' in n for n in self.names(root)))
+        self.assertFalse(any(n.endswith('.tmp') for n in self.dav.files()))
+        # deleting the thread here deletes it there too
+        comments.delete(self.a, t['id'], self.safe(self.a))
+        self.sync(self.a)
+        self.sync(self.b)
+        self.assertEqual(comments.threads(self.b, self.safe(self.b)), [])
+        self.assertFalse(any(n.startswith('.comments/') for n in self.dav.files()))
 
 
 class Folders(DavCase):

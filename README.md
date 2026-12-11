@@ -258,6 +258,21 @@ TeX installation, so reports are welcome.
   followed on both sides, and two files on the server whose names differ only in case are left out, with a message
   asking to rename one (on Linux they are synced, with a warning for teammates on the other systems)
 
+**Review comments**
+- Comment on any part of the text: select it and press Ctrl/Cmd+Alt+M (or **Comment on selection** in the Review
+  panel). Without a selection, the comment is on the line of the cursor. Commented text is underlined; with the
+  cursor in it, its thread is picked out in the panel
+- Reply, resolve and reopen in the **Review** panel, which lists the threads by file and line, with a filter for
+  open, resolved and all. Click a thread's place to select its text. Your name, filled in from git, is kept in this
+  browser
+- A comment stays with its text when lines are added or changed around it, also when the file is changed by a
+  teammate or another program. When the commented text itself is rewritten or deleted, the thread is listed under
+  "Text changed or removed", with the text it was on
+- Comments are files in the project's hidden `.comments/` folder, so they travel with the project: WebDAV syncs them,
+  and git keeps them when you commit them. Each comment, reply or change is a file of its own that is never changed
+  afterwards, so teammates commenting at the same time never conflict. Deleted comments go to
+  `build/.editor-trash/`. The folder is not shown in the file list, and the downloaded .zip files leave it out
+
 ## What's new
 
 ### 0.5.0 (2026-12-10)
@@ -542,6 +557,7 @@ opening a source file, double-clicking the PDF, or showing an edit conflict reve
 | Ctrl+H, Cmd+Option+F | Find and replace in the file |
 | Enter, Shift+Enter | Next and previous match (also F3 and Ctrl/Cmd+G) |
 | Ctrl/Cmd+Shift+F | Search and replace in all files |
+| Ctrl/Cmd+Alt+M | Comment on the selected text |
 
 ## Security
 

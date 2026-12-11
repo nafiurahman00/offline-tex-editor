@@ -1,0 +1,178 @@
+"""Tests for review comments (offline_tex_editor/comments.py and its routes). Standard library only:
+
+    python3 -m unittest discover -s tests -v
+"""
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from offline_tex_editor import comments, project, server  # noqa: E402
+from test_server import ServerCase, write  # noqa: E402
+
+ANCHOR = {'quote': 'small project', 'prefix': 'This is a ', 'suffix': ' for trying the editor.', 'line': 3}
+
+
+class Comments(ServerCase):
+    def post(self, path, body=None, **kw):
+        body = dict(body or {})
+        body.setdefault('root', str(self.root))
+        return super().post(path, body, **kw)
+
+    def new(self, text='Is this too informal?', author='Ada', **kw):
+        code, t, _ = self.post('/api/comments/new', dict(file='sections/introduction.tex', anchor=ANCHOR,
+                                                         text=text, author=author, **kw))
+        self.assertEqual(code, 200, t)
+        return t
+
+    def thread_files(self, thread):
+        d = self.root / '.comments' / thread
+        return {p.name: p.read_bytes() for p in sorted(d.iterdir())}
+
+    def test_a_thread_with_replies_resolved_and_reopened(self):
+        self.assertEqual(self.get('/api/comments')[1]['threads'], [])
+        t = self.new()
+        self.assertRegex(t['id'], r'^\d{8}-[0-9a-f]{8}$')
+        self.assertEqual((t['file'], t['anchor'], t['origin'], t['resolved']),
+                         ('sections/introduction.tex', ANCHOR, 'source', False))
+        self.assertEqual([(c['author'], c['text']) for c in t['comments']], [('Ada', 'Is this too informal?')])
+        before = self.thread_files(t['id'])
+        code, t2, _ = self.post('/api/comments/reply', {'thread': t['id'], 'text': 'Fine for a workshop.',
+                                                        'author': ' Grace '})
+        self.assertEqual(code, 200, t2)
+        self.assertEqual([(c['author'], c['text']) for c in t2['comments']],
+                         [('Ada', 'Is this too informal?'), ('Grace', 'Fine for a workshop.')])
+        after = self.thread_files(t['id'])
+        self.assertEqual({k: after[k] for k in before}, before)   # nothing is rewritten, one file is added
+        self.assertEqual(len(after), len(before) + 1)
+
+        code, t3, _ = self.post('/api/comments/status', {'thread': t['id'], 'resolved': True, 'author': 'Ada'})
+        self.assertEqual((code, t3['resolved'], t3['resolved_by']), (200, True, 'Ada'))
+        code, t4, _ = self.post('/api/comments/status', {'thread': t['id'], 'resolved': False, 'author': 'Grace'})
+        self.assertEqual((t4['resolved'], t4['resolved_by']), (False, None))
+        moved = dict(ANCHOR, prefix='This is a tiny ', line=4)
+        code, t5, _ = self.post('/api/comments/anchor', {'thread': t['id'], 'anchor': moved, 'author': 'Ada'})
+        self.assertEqual((code, t5['anchor']), (200, moved))
+        listed = self.get('/api/comments')[1]
+        self.assertEqual((listed['root'], listed['threads']), (str(self.root), [t5]))
+
+    def test_a_teammates_comments_arrive_as_files(self):
+        t = self.new()
+        d = self.root / '.comments' / t['id']
+        # Written elsewhere at the same time and synced here: both replies are kept, in time order.
+        write(d, {'29991231T235959000Z-beef.json': json.dumps({'type': 'comment', 'author': 'Grace',
+                                                               'time': '2999-12-31T23:59:59+00:00', 'text': 'Later'}),
+                  '20000101T000000000Z-0001.json': json.dumps({'type': 'resolve', 'author': 'Grace',
+                                                               'time': '2000-01-01T00:00:00+00:00'}),
+                  'notes.txt': 'not a comment', '20000101T000000000Z-0002.json': '{broken'})
+        self.post('/api/comments/reply', {'thread': t['id'], 'text': 'Now', 'author': 'Ada'})
+        got = self.get('/api/comments')[1]['threads'][0]
+        self.assertEqual([c['text'] for c in got['comments']], ['Is this too informal?', 'Now', 'Later'])
+        self.assertTrue(got['resolved'])   # the resolve file, however old, is the only change of state
+        # an unreadable thread is left out rather than breaking the list
+        write(self.root / '.comments' / '20261211-0000000a', {'thread.json': '[not an object]'})
+        write(self.root / '.comments' / 'not-a-thread', {'thread.json': '{}'})
+        self.assertEqual([x['id'] for x in self.get('/api/comments')[1]['threads']], [t['id']])
+
+    def test_delete_comments_and_threads_to_the_trash(self):
+        t = self.new()
+        r = self.post('/api/comments/reply', {'thread': t['id'], 'text': 'Reply', 'author': 'Grace'})[1]
+        code, d, _ = self.post('/api/comments/delete', {'thread': t['id'], 'comment': r['comments'][1]['id']})
+        self.assertEqual((code, d), (200, {'deleted': 'comment'}))
+        self.assertEqual([c['text'] for c in self.get('/api/comments')[1]['threads'][0]['comments']],
+                         ['Is this too informal?'])
+        # the last comment takes its thread with it; everything can be found in the trash
+        code, d, _ = self.post('/api/comments/delete', {'thread': t['id'], 'comment': t['comments'][0]['id']})
+        self.assertEqual(d, {'deleted': 'thread'})
+        self.assertEqual(self.get('/api/comments')[1]['threads'], [])
+        trashed = sorted(p.name for p in (self.root / 'build' / '.editor-trash').rglob('*.json'))
+        self.assertEqual(len(trashed), 3)   # thread.json and both comments
+        t = self.new()
+        self.assertEqual(self.post('/api/comments/delete', {'thread': t['id']})[1], {'deleted': 'thread'})
+        self.assertFalse((self.root / '.comments' / t['id']).exists())
+        code, d, _ = self.post('/api/comments/delete', {'thread': t['id']})
+        self.assertEqual(code, 404)
+
+    def test_refused(self):
+        t = self.new()
+        bad = [
+            ('/api/comments/new', dict(file='sections/introduction.tex', anchor=ANCHOR, text='  ', author='Ada'), 400),
+            ('/api/comments/new', dict(file='sections/introduction.tex', anchor=ANCHOR, text='x' * 10_001,
+                                       author='Ada'), 400),
+            ('/api/comments/new', dict(file='sections/introduction.tex', anchor=ANCHOR, text='Hi', author=''), 400),
+            ('/api/comments/new', dict(file='sections/introduction.tex', anchor=dict(ANCHOR, line=0), text='Hi',
+                                       author='Ada'), 400),
+            ('/api/comments/new', dict(file='sections/introduction.tex', anchor=dict(ANCHOR, quote=''), text='Hi',
+                                       author='Ada'), 400),
+            ('/api/comments/new', dict(file='sections/introduction.tex', anchor=dict(ANCHOR, prefix='x' * 65),
+                                       text='Hi', author='Ada'), 400),
+            ('/api/comments/new', dict(file='missing.tex', anchor=ANCHOR, text='Hi', author='Ada'), 404),
+            ('/api/comments/new', dict(file='../outside.tex', anchor=ANCHOR, text='Hi', author='Ada'), 403),
+            ('/api/comments/new', dict(file='figures/plot.png', anchor=ANCHOR, text='Hi', author='Ada'), 403),
+            ('/api/comments/reply', dict(thread='../../x', text='Hi', author='Ada'), 400),
+            ('/api/comments/reply', dict(thread='20261211-ffffffff', text='Hi', author='Ada'), 404),
+            ('/api/comments/status', dict(thread=t['id'], resolved='yes', author='Ada'), 400),
+            ('/api/comments/delete', dict(thread=t['id'], comment='../thread'), 400),
+            # a tab still showing another project must not write into this one
+            ('/api/comments/reply', dict(thread=t['id'], text='Hi', author='Ada', root='/somewhere/else'), 409),
+        ]
+        for path, body, status in bad:
+            with self.subTest(path=path, body=body):
+                code, r, _ = self.post(path, body)
+                self.assertEqual(code, status, r)
+        self.assertTrue(self.post('/api/comments/reply', dict(thread=t['id'], text='Hi', author='Ada',
+                                                              root='/x'))[1]['reload'])
+        self.assertEqual(len(self.get('/api/comments')[1]['threads'][0]['comments']), 1)
+
+    @unittest.skipIf(os.name == 'nt', 'symbolic links need extra rights on Windows')
+    def test_comments_folder_linked_outside_the_project(self):
+        outside = Path(self.tmp.name).resolve() / 'elsewhere'
+        outside.mkdir()
+        (self.root / '.comments').symlink_to(outside, target_is_directory=True)
+        code, r, _ = self.post('/api/comments/new', dict(file='sections/introduction.tex', anchor=ANCHOR, text='Hi',
+                                                         author='Ada'))
+        self.assertEqual(code, 403, r)
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_kept_out_of_the_file_list_and_downloads(self):
+        self.new()
+        files = self.get('/api/files')[1]
+        self.assertFalse(any('.comments' in x for x in files['files'] + files['assets'] + files['dirs']))
+        for kind in ('sources', 'submission'):
+            code, data, _ = self.get(f'/api/export?kind={kind}')
+            self.assertEqual(code, 200)
+            self.assertFalse(any('.comments' in n for n in zipfile.ZipFile(io.BytesIO(data)).namelist()))
+
+    @unittest.skipUnless(shutil.which('git'), 'git not installed')
+    def test_name_from_git(self):
+        subprocess.run(['git', 'init', '-q'], cwd=self.root, check=True)
+        subprocess.run(['git', 'config', 'user.name', 'Ada Lovelace'], cwd=self.root, check=True)
+        self.assertEqual(self.get('/api/comments')[1]['author'], 'Ada Lovelace')
+
+
+class CommentFiles(unittest.TestCase):
+    def test_names(self):
+        ok = ['.comments/20261211-3f9a1c2e/thread.json', '.comments/20261211-3f9a1c2e/20261211T101502123Z-8d1e.json']
+        bad = ['.comments/20261211-3f9a1c2e/.thread.json.tmp', '.comments/x/thread.json',
+               '.comments/20261211-3f9a1c2e/notes.txt', 'sections/.comments/20261211-3f9a1c2e/thread.json',
+               '.comments/20261211-3f9a1c2e/../../main.tex', '.comments/20261211-3F9A1C2E/thread.json']
+        self.assertEqual([project.is_comment_file(x) for x in ok + bad], [True] * 2 + [False] * len(bad))
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            write(root, {'main.tex': 'x', '.comments/20261211-3f9a1c2e/thread.json': '{}',
+                         '.comments/20261211-3f9a1c2e/.20261211T101502123Z-8d1e.json.tmp': '{}'})
+            self.assertEqual(project.comment_files(root), ['.comments/20261211-3f9a1c2e/thread.json'])
+            self.assertEqual(project.list_dirs(root), [])
+
+
+if __name__ == '__main__':
+    unittest.main()

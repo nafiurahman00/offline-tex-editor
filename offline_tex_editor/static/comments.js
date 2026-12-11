@@ -1,0 +1,260 @@
+// Review comments: threads of comments on parts of the sources, kept in the project's .comments/ folder (see
+// comments.py). The Review panel lists them; the commented text is underlined in the editor and found again after
+// edits (anchor.js). Teammates' comments arrive with a WebDAV sync or a git pull.
+import { $, el, app, state, project, store, api, post, setStatus, confirmClick, debounce } from './util.js';
+import { makeAnchor, findAnchor, posOf } from './anchor.js';
+
+const cm = app.cm;
+let threads = [], gitName = '', draft = null, focused = null, focusMark = null, stale = false, refreshing = null;
+const marks = new Map();       // thread id -> { doc, mark, key }: the underline of an open thread in an open document
+const watched = new WeakSet(); // documents whose reloads from disk put the underlines back
+const saved = new Map();       // path -> text (\n line breaks) of a file with threads that is not open, until the next refresh
+
+// Comments compare texts with \n line breaks, whatever the file uses, so everyone finds the same places.
+const textOf = doc => doc.getValue('\n');
+const indexOf = (doc, pos) => doc.getRange({ line: 0, ch: 0 }, pos, '\n').length;
+const keyOf = t => JSON.stringify(t.anchor);
+const myName = () => (store.get('reviewName', '') || gitName).trim();
+const when = iso => { const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); };
+const short = s => s.length > 160 ? s.slice(0, 160) + '…' : s;
+const note = text => { $('reviewNote').textContent = text || ''; };
+
+// ---------- the server ----------
+export function refreshComments() {
+  refreshing ??= (async () => {
+    const r = await api('/api/comments');
+    if (r.ok) {
+      stale = r.root !== project.root;   // opened elsewhere: this page shows another project
+      if (!stale) { threads = r.threads; gitName = r.author || ''; saved.clear(); }
+      markAll(); await render();
+    }
+  })().finally(() => { refreshing = null; });
+  return refreshing;
+}
+
+async function send(path, body) {
+  const r = await post(path, { root: project.root, ...body });
+  if (r.ok) { note(''); return r; }
+  if (r.status === 409 && r.reload) { stale = true; render(); }
+  else note(r.error || 'The comment could not be saved.');
+  return null;
+}
+
+function replace(t) {
+  const i = threads.findIndex(x => x.id === t.id);
+  if (i < 0) threads.push(t); else threads[i] = t;
+  markAll(); render();
+}
+
+// ---------- underlines in the editor ----------
+function watch(doc) {
+  if (watched.has(doc)) return;
+  watched.add(doc);
+  // Loading the file again from disk (after a git pull, or a change by another program) drops every mark.
+  doc.on('change', (_doc, change) => { if (change.origin === 'setValue') queueMicrotask(markAll); });
+}
+
+function markAll() {
+  const keep = new Set();
+  for (const t of threads) {
+    const doc = !t.resolved && app.docOf(t.file);
+    if (!doc) continue;
+    watch(doc);
+    const old = marks.get(t.id);
+    if (old && old.doc === doc && old.key === keyOf(t) && old.mark.find()) { keep.add(t.id); continue; }
+    old?.mark.clear();
+    const text = textOf(doc), at = findAnchor(text, t.anchor);
+    if (!at || at.from === at.to) { marks.delete(t.id); continue; }
+    marks.set(t.id, { doc, key: keyOf(t), mark: doc.markText(posOf(text, at.from), posOf(text, at.to), { className: 'cm-review' }) });
+    keep.add(t.id);
+  }
+  for (const [id, m] of marks) if (!keep.has(id)) { m.mark.clear(); marks.delete(id); }
+  showFocus();
+}
+
+function showFocus() {
+  focusMark?.clear(); focusMark = null;
+  const pos = focused && marks.get(focused)?.mark.find();
+  if (pos) focusMark = marks.get(focused).doc.markText(pos.from, pos.to, { className: 'cm-review-on' });
+  document.querySelectorAll('#reviewList .rvThread').forEach(e => e.classList.toggle('on', e.dataset.thread === focused));
+}
+
+function focusThread(id, scroll = true) {
+  focused = id; showFocus();
+  const card = document.querySelector(`#reviewList .rvThread[data-thread="${CSS.escape(id || '')}"]`);
+  if (card && scroll && !$('reviewPane').hidden) card.scrollIntoView({ block: 'nearest' });
+}
+
+// The cursor in commented text shows its thread in the panel; out of it, no thread is picked out.
+cm.on('cursorActivity', () => {
+  const doc = cm.getDoc(), here = doc.findMarksAt(doc.getCursor());
+  const hit = [...marks].find(([, m]) => m.doc === doc && here.includes(m.mark));
+  if (hit ? hit[0] !== focused : focused && marks.get(focused)?.doc === doc) focusThread(hit ? hit[0] : null);
+});
+
+// After a save: a thread whose stored anchor no longer finds its underlined text gets the new place, so the anchor
+// follows edits from then on (for teammates too).
+export async function reviewSaved(path) {
+  const doc = app.docOf(path);
+  if (!doc) return;
+  const text = textOf(doc);
+  for (const t of threads.filter(x => x.file === path)) {
+    const m = marks.get(t.id), pos = m?.doc === doc && m.mark.find();
+    if (!pos) continue;
+    const from = indexOf(doc, pos.from), to = indexOf(doc, pos.to), at = findAnchor(text, t.anchor);
+    if (from === to || (at && at.from === from && at.to === to)) continue;
+    const r = await send('/api/comments/anchor', { thread: t.id, anchor: makeAnchor(text, from, to), author: myName() || 'someone' });
+    if (r) { m.key = keyOf(r); replace(r); }
+  }
+}
+
+// ---------- adding a comment ----------
+export function startComment() {
+  const path = state.current;
+  if (!path || stale) return;
+  const doc = cm.getDoc();
+  let from = doc.getCursor('from'), to = doc.getCursor('to');
+  if (from.line === to.line && from.ch === to.ch) { from = { line: from.line, ch: 0 }; to = { line: from.line, ch: doc.getLine(from.line).length }; }
+  if (!doc.getRange(from, to).trim()) { setStatus('select the text to comment on', 'err'); return; }
+  cancelDraft();
+  draft = { path, doc, mark: doc.markText(from, to, { className: 'cm-review-draft' }) };
+  app.showTab('review');
+  renderDraft();
+  render();
+  $('reviewText').focus();
+}
+
+function cancelDraft() {
+  if (!draft) return;
+  draft.mark.clear(); draft = null;
+  $('reviewDraft').hidden = true;
+  render();
+}
+
+function renderDraft() {
+  const pos = draft.mark.find();
+  $('reviewDraft').replaceChildren(
+    el('div', { className: 'rvWhere' }, `${draft.path}:${pos ? pos.from.line + 1 : '?'}`),
+    el('blockquote', {}, short(pos ? draft.doc.getRange(pos.from, pos.to, '\n') : '')),
+    el('textarea', { id: 'reviewText', rows: 3, placeholder: 'Your comment (Ctrl/Cmd+Enter to send)',
+                     onkeydown: e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submitDraft(); }
+                                       else if (e.key === 'Escape') { e.preventDefault(); cancelDraft(); cm.focus(); } } }),
+    el('div', { className: 'rvActions' }, el('button', { className: 'primary', onclick: submitDraft }, 'Comment'),
+      el('button', { onclick: () => { cancelDraft(); cm.focus(); } }, 'Cancel')));
+  $('reviewDraft').hidden = false;
+}
+
+async function submitDraft() {
+  const text = $('reviewText').value, name = myName();
+  if (!name) { note('Write your name first: it goes with your comments.'); $('reviewName').focus(); return; }
+  if (!text.trim()) { $('reviewText').focus(); return; }
+  const pos = draft.mark.find();
+  if (!pos || app.docOf(draft.path) !== draft.doc) { cancelDraft(); note('The text to comment on is gone: select it again.'); return; }
+  const full = textOf(draft.doc);
+  const anchor = makeAnchor(full, indexOf(draft.doc, pos.from), indexOf(draft.doc, pos.to));
+  const r = await send('/api/comments/new', { file: draft.path, anchor, text, author: name });
+  if (!r) return;
+  cancelDraft(); focused = r.id; replace(r);
+}
+
+// ---------- the panel ----------
+// Where each thread is now, {line}, or null when its text is gone: from the open document, else the saved file.
+async function places() {
+  const out = new Map();
+  for (const t of threads) {
+    const pos = marks.get(t.id)?.mark.find();
+    if (pos) { out.set(t.id, { line: pos.from.line + 1 }); continue; }
+    const doc = app.docOf(t.file);
+    let text = doc ? textOf(doc) : saved.get(t.file);
+    if (text === undefined) {
+      const f = await api('/api/file?path=' + encodeURIComponent(t.file));
+      text = f.ok ? f.content.replace(/\r\n?/g, '\n') : null;
+      saved.set(t.file, text);
+    }
+    const at = text === null ? null : findAnchor(text, t.anchor);
+    out.set(t.id, at ? { line: posOf(text, at.from).line + 1 } : null);
+  }
+  return out;
+}
+
+async function go(t) {
+  if (!(await app.openFile(t.file))) return;
+  markAll();
+  let pos = marks.get(t.id)?.mark.find();
+  if (!pos) {   // a resolved thread has no underline
+    const doc = cm.getDoc(), text = textOf(doc), at = findAnchor(text, t.anchor);
+    pos = at && { from: posOf(text, at.from), to: posOf(text, at.to) };
+  }
+  if (pos) { cm.setSelection(pos.from, pos.to); cm.scrollIntoView(pos.from, 80); }
+  else setStatus(`the commented text is no longer in ${t.file}`, 'err');
+  focusThread(t.id, false);
+}
+
+function threadCard(t, where) {
+  const reply = el('textarea', { rows: 1, placeholder: 'Reply', ariaLabel: 'Reply',
+                                 onkeydown: e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendReply(); } } });
+  const sendReply = async () => {
+    if (!reply.value.trim()) return;
+    if (!myName()) { note('Write your name first: it goes with your comments.'); $('reviewName').focus(); return; }
+    const r = await send('/api/comments/reply', { thread: t.id, text: reply.value, author: myName() });
+    if (r) { focused = t.id; replace(r); }
+  };
+  const del = (comment, button) => confirmClick(button, 'Delete?', async () => {
+    const r = await send('/api/comments/delete', comment ? { thread: t.id, comment } : { thread: t.id });
+    if (r) refreshComments();
+  });
+  return el('article', { className: 'rvThread' + (t.resolved ? ' resolved' : '') + (t.id === focused ? ' on' : ''),
+                         dataset: { thread: t.id } },
+    el('button', { className: 'link rvWhere', title: 'Show it in the source', onclick: () => go(t) },
+      where ? `${t.file}:${where.line}` : `${t.file}: the commented text was changed or removed`),
+    el('blockquote', {}, short(t.anchor.quote)),
+    ...t.comments.map(c => el('div', { className: 'rvComment' },
+      el('div', { className: 'rvMeta' }, el('b', {}, c.author), el('time', { dateTime: c.time }, when(c.time)),
+        el('button', { className: 'link', title: 'Delete this comment', onclick: e => del(c.id, e.currentTarget) }, '×')),
+      el('div', { className: 'rvText' }, c.text))),
+    t.resolved ? el('div', { className: 'rvMeta' }, `Resolved by ${t.resolved_by}, ${when(t.resolved_at)}`) : null,
+    el('div', { className: 'rvActions' }, reply, el('button', { onclick: sendReply }, 'Reply'),
+      el('button', { onclick: async () => { const r = await send('/api/comments/status', { thread: t.id, resolved: !t.resolved, author: myName() || 'someone' }); if (r) replace(r); } },
+        t.resolved ? 'Reopen' : 'Resolve'),
+      el('button', { className: 'link', title: 'Delete the whole thread', onclick: e => del(null, e.currentTarget) }, 'Delete')));
+}
+
+async function render() {
+  const open = threads.filter(t => !t.resolved).length;
+  $('reviewBadge').textContent = open ? String(open) : '';
+  $('reviewName').placeholder = gitName || 'Your name';
+  $('reviewAdd').disabled = stale;
+  if (stale) {
+    $('reviewList').replaceChildren(el('div', { className: 'note rvEmpty' }, 'This page shows another project than the one the editor has open now. ',
+      el('button', { onclick: () => location.reload() }, 'Reload')));
+    return;
+  }
+  const show = $('reviewFilter').value, at = await places();
+  const shown = threads.filter(t => show === 'all' || (show === 'resolved') === t.resolved);
+  const placed = shown.filter(t => at.get(t.id)), gone = shown.filter(t => !at.get(t.id));
+  placed.sort((a, b) => a.file.localeCompare(b.file) || at.get(a.id).line - at.get(b.id).line);
+  const rows = [];
+  let file = null;
+  for (const t of placed) {
+    if (t.file !== file) { file = t.file; rows.push(el('div', { className: 'gsec' }, file)); }
+    rows.push(threadCard(t, at.get(t.id)));
+  }
+  if (gone.length) rows.push(el('div', { className: 'gsec' }, 'Text changed or removed'), ...gone.map(t => threadCard(t, null)));
+  if (!rows.length && !draft) rows.push(el('div', { className: 'note rvEmpty' }, threads.length
+    ? `No ${show === 'resolved' ? 'resolved' : 'open'} comments.`
+    : 'No comments yet. Select text and press Ctrl/Cmd+Alt+M, or use the button above, to comment on it.'));
+  $('reviewList').replaceChildren(...rows);
+}
+
+// While typing, the panel's line numbers follow (the underlines follow at once).
+cm.on('changes', debounce(() => {
+  if (!$('reviewPane').hidden && threads.some(t => t.file === state.current)) render();
+}, 400));
+
+$('reviewAdd').onclick = startComment;
+$('reviewFilter').onchange = render;
+$('reviewName').value = store.get('reviewName', '');
+$('reviewName').oninput = () => store.set('reviewName', $('reviewName').value.trim());
+cm.addKeyMap({ 'Ctrl-Alt-M': startComment, 'Cmd-Alt-M': startComment });
+
+Object.assign(app, { refreshComments, reviewSaved, markComments: markAll, startComment });

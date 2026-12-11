@@ -61,6 +61,11 @@ set `DOWNLOAD_TEST_PORT` to change its test port (8991 by default).
 With the optional companion installed or in a neighboring checkout, set `DOWNLOAD_TEST_GRAMMAR=1` to check
 grammar suggestions and downloads together.
 
+`node tests/comments.browser.cjs` checks review comments: commenting on a selection with Ctrl+Alt+M, replies, the
+underline following edits and the anchor saved, the cursor picking out its thread, resolving and the filter, a
+teammate's comment arriving as files, a file loaded again from disk, a page showing another project being refused,
+and deleting. It requires Playwright and Chromium; set `COMMENTS_TEST_PORT` to change its test port (9003 by default).
+
 `node tests/submitcheck.browser.cjs` checks the Download panel's checks before submitting on a document with an
 undefined reference and citation, a wide line, a TODO, an author in the PDF properties, acknowledgements, a
 self-citation and a GitHub link: each is listed and opens its line, page-limit and double-blind findings are marked

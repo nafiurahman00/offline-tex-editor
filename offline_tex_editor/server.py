@@ -33,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, quote, urlparse, urlsplit
 
-from . import __version__, ai, gitapi, github, latexlog, project, webdav
+from . import __version__, ai, comments, gitapi, github, latexlog, project, webdav
 
 HERE = Path(__file__).resolve().parent
 STATIC = {'static': HERE / 'static', 'vendor': HERE / 'vendor'}
@@ -894,6 +894,84 @@ def h_outline(q):
     return {'main': MAIN, 'entries': entries, 'includes': includes}
 
 
+# ---------- review comments ----------
+
+def same_project(b):
+    """Refuse a change from a page that shows another project, such as a tab left open on the previous one."""
+    if b.get('root') != str(ROOT):
+        raise Conflict({'error': 'this page shows another project: reload it to see the one that is open now',
+                        'reload': True})
+
+
+def default_author():
+    """The name to sign review comments with, from git (user.name), or None."""
+    if shutil.which('git') is None:
+        return None
+    try:
+        p = subprocess.run(['git', 'config', 'user.name'], cwd=ROOT, capture_output=True, text=True,
+                           encoding='utf-8', errors='replace', timeout=5, env=gitapi.ENV)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return p.stdout.strip()[:comments.MAX_AUTHOR] or None
+
+
+def comment_author(b):
+    return comments.text_field(b.get('author'), 'your name', comments.MAX_AUTHOR).strip()
+
+
+def h_comments(q):
+    return {'root': str(ROOT), 'threads': comments.threads(ROOT, safe), 'author': default_author()}
+
+
+def h_comment_new(b):
+    same_project(b)
+    rel = b.get('file')
+    if not isinstance(rel, str) or not rel:
+        raise UserError('choose the file to comment on')
+    p = editable(rel)
+    if not p.is_file():
+        raise FileNotFoundError(f'{rel} is not in the project')
+    anchor = comments.anchor_field(b.get('anchor'))
+    text = comments.text_field(b.get('text'), 'the comment', comments.MAX_TEXT)
+    author = comment_author(b)
+    with fs_lock:
+        return comments.create(ROOT, rel_of(p), anchor, text, author, safe)
+
+
+def h_comment_reply(b):
+    same_project(b)
+    text = comments.text_field(b.get('text'), 'the reply', comments.MAX_TEXT)
+    author = comment_author(b)
+    with fs_lock:
+        comments.add(ROOT, b.get('thread'), 'comment', author, safe, text=text)
+        return comments.load(ROOT, b['thread'], safe)
+
+
+def h_comment_status(b):
+    same_project(b)
+    if not isinstance(b.get('resolved'), bool):
+        raise UserError('say whether the thread is resolved')
+    author = comment_author(b)
+    with fs_lock:
+        comments.add(ROOT, b.get('thread'), 'resolve' if b['resolved'] else 'reopen', author, safe)
+        return comments.load(ROOT, b['thread'], safe)
+
+
+def h_comment_anchor(b):
+    same_project(b)
+    anchor = comments.anchor_field(b.get('anchor'))
+    author = comment_author(b)
+    with fs_lock:
+        comments.add(ROOT, b.get('thread'), 'anchor', author, safe, anchor=anchor)
+        return comments.load(ROOT, b['thread'], safe)
+
+
+def h_comment_delete(b):
+    same_project(b)
+    with fs_lock:
+        return comments.delete(ROOT, b.get('thread'), safe, b.get('comment'))
+
+
 def h_labels(q):
     files = list_files()
     return {'labels': project.labels(ROOT, files), 'bib': project.bib_entries(ROOT, files),
@@ -1240,6 +1318,7 @@ GET_ROUTES = {
     '/api/search': h_search,
     '/api/outline': h_outline,
     '/api/labels': h_labels,
+    '/api/comments': h_comments,
     '/api/macros': lambda q: {'macros': project.math_macros(ROOT, list_files())},
     '/api/wordcount': lambda q: word_count(),
     '/api/check': lambda q: submission_check(),
@@ -1254,6 +1333,11 @@ POST_ROUTES = {
     '/api/ai/request': h_ai_request,
     '/api/ai/cancel': lambda b: ai_manager.cancel(ai.string(b.get('id'), 'request id', 80)),
     '/api/file': h_save,
+    '/api/comments/new': h_comment_new,
+    '/api/comments/reply': h_comment_reply,
+    '/api/comments/status': h_comment_status,
+    '/api/comments/anchor': h_comment_anchor,
+    '/api/comments/delete': h_comment_delete,
     '/api/compile': h_compile,
     '/api/compile/stop': lambda b: stop_compile(),
     '/api/settings': update_settings,

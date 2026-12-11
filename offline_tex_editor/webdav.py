@@ -113,7 +113,7 @@ def valid_rel(rel):
 def syncable(rel):
     p = PurePosixPath(rel)
     return (not project.skipped(rel) and not COPY.search(p.name)
-            and (project.is_editable(p) or p.suffix.lower() in project.ASSETS))
+            and (project.is_editable(p) or p.suffix.lower() in project.ASSETS or project.is_comment_file(rel)))
 
 
 def syncable_dir(rel):
@@ -739,7 +739,7 @@ def scan_local(root, files):
     """{rel: (hash, stat)} of the project files that are synced."""
     out = {}
     editable, assets = project.list_files(root)
-    for rel in editable + assets:
+    for rel in editable + assets + project.comment_files(root):
         if not syncable(rel):
             continue
         try:
