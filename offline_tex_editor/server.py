@@ -934,8 +934,12 @@ def h_comment_new(b):
     anchor = comments.anchor_field(b.get('anchor'))
     text = comments.text_field(b.get('text'), 'the comment', comments.MAX_TEXT)
     author = comment_author(b)
+    origin = b.get('origin', 'source')
+    if origin not in comments.ORIGINS:
+        raise UserError('a comment is made on the source or on the PDF')
+    pdf = comments.pdf_field(b.get('pdf')) if origin == 'pdf' else None
     with fs_lock:
-        return comments.create(ROOT, rel_of(p), anchor, text, author, safe)
+        return comments.create(ROOT, rel_of(p), anchor, text, author, safe, origin, pdf)
 
 
 def h_comment_reply(b):

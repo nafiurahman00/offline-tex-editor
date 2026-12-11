@@ -33,7 +33,7 @@ async function drawPage(v, i) {
   tl.style.setProperty('--scale-factor', scale);
   const layer = new pdfjsLib.TextLayer({ textContentSource: t.content, container: tl, viewport: vp });
   await layer.render();
-  v.els[i].replaceChildren(c, tl, ...v.els[i].querySelectorAll('.mark'));
+  v.els[i].replaceChildren(c, tl, ...v.els[i].querySelectorAll('.mark, .rvPdfMark'));   // SyncTeX flash, comment markers
   v.textDivs[i] = layer.textDivs;   // textDivs[k] is the span for t.content.items[k]
   paintFind(v, i);
 }
@@ -83,6 +83,7 @@ async function renderPdf(width, renderZoom) {
     for (const i of near) await v.draw(i);
     const old = view;
     box.replaceChildren(frag); view = v;
+    app.onPdfShown?.();
     renderedWidth = width;
     wrap.scrollTop = keepTop * wrap.scrollHeight;
     $('pageCount').textContent = doc.numPages; updatePageNum();
@@ -353,4 +354,7 @@ $('findPrev').onclick = () => gotoMatch(find.cur - 1);
 $('findClose').onclick = closeFind;
 $('findBtn').onclick = openFind;
 
-Object.assign(app, { loadPdf, resetPdf, renderPdfPage, syncToPdf, openFind, refitPdf, pdfFacts });
+// The pages on screen and their scales (PDF points to pixels), or null before there is a PDF.
+export const pdfPages = () => view && { els: view.els, scales: view.scales };
+
+Object.assign(app, { loadPdf, resetPdf, renderPdfPage, syncToPdf, openFind, refitPdf, pdfFacts, pdfPages });

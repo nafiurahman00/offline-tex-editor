@@ -1,0 +1,127 @@
+// Optional Playwright test of review comments made on the PDF. All edits use a temporary project.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { chromium } = require('playwright');
+
+(async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ote-pdfcomments-'));
+  fs.cpSync(path.resolve(__dirname, '..', 'example'), root, { recursive: true });
+  const port = process.env.PDF_COMMENTS_TEST_PORT || '9005', url = `http://127.0.0.1:${port}`;
+  const server = spawn('python3', ['-m', 'offline_tex_editor', '--root', root, '--port', port, '--no-ai'],
+    { cwd: path.resolve(__dirname, '..'), stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '', browser;
+  server.stdout.on('data', data => { output += data; }); server.stderr.on('data', data => { output += data; });
+  const pause = () => new Promise(resolve => setTimeout(resolve, 50));
+  try {
+    let ready = false;
+    for (let n = 0; n < 200; n++) {
+      try {
+        const response = await fetch(url + '/api/files');
+        if (response.ok && path.resolve((await response.json()).root) === fs.realpathSync(root)) { ready = true; break; }
+      } catch {}
+      await pause();
+    }
+    assert.ok(ready, output);
+    browser = await chromium.launch({ headless: true,
+      ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    const errors = [], external = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('request', request => { if (/^https?:/.test(request.url()) && !request.url().startsWith(url)) external.push(request.url()); });
+    const wait = async (predicate, arg, tries = 400) => {
+      for (let n = 0; n < tries; n++) { if (await page.evaluate(predicate, arg)) return; await pause(); }
+      throw new Error(`Timed out: ${predicate}`);
+    };
+    // Select text in the PDF's text layer, from `start` (in one span) to the end of `end` (in the same or a later
+    // span), then release the mouse there, as a person selecting with the mouse does.
+    const selectInPdf = (start, end = start) => page.evaluate(([start, end]) => {
+      const nodes = [...document.querySelectorAll('#pdf .textLayer span')].flatMap(s => [...s.childNodes].filter(n => n.nodeType === 3));
+      const a = nodes.findIndex(n => n.textContent.includes(start));
+      const b = nodes.findIndex((n, i) => i >= a && n.textContent.includes(end));
+      if (a < 0 || b < 0) return false;
+      const range = document.createRange();
+      range.setStart(nodes[a], nodes[a].textContent.indexOf(start));
+      range.setEnd(nodes[b], nodes[b].textContent.indexOf(end) + end.length);
+      getSelection().removeAllRanges(); getSelection().addRange(range);
+      nodes[b].parentElement.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+      return true;
+    }, [start, end]);
+    const draftQuote = () => page.evaluate(() => document.querySelector('#reviewDraft blockquote')?.textContent);
+    const threads = () => fs.existsSync(path.join(root, '.comments')) ? fs.readdirSync(path.join(root, '.comments')).sort() : [];
+    const info = id => JSON.parse(fs.readFileSync(path.join(root, '.comments', id, 'thread.json'), 'utf8'));
+
+    await page.goto(url);
+    await wait(() => /compiled/.test(document.querySelector('#status').textContent), null, 2400);
+    await page.locator('#auto').uncheck();
+    await page.locator('#compileBtn').click();   // references resolved, and a PDF that matches the sources
+    await wait(() => /compiled/.test(document.querySelector('#status').textContent), null, 2400);
+    await wait(() => [...document.querySelectorAll('#pdf .textLayer span')].some(s => s.textContent.includes('Gaussian integral')), null, 600);
+    await page.locator('#sideTabs [data-tab="review"]').click();
+    await page.getByLabel('Your name').fill('Reviewer');
+
+    // Select words in the PDF: a Comment button, and the comment lands on those words in the source.
+    assert.ok(await selectInPdf('Gaussian integral'));
+    await wait(() => !document.querySelector('#pdfComment').hidden);
+    await page.locator('#pdfComment').click();
+    await wait(() => !document.querySelector('#reviewDraft').hidden);
+    assert.equal(await draftQuote(), 'Gaussian integral');
+    assert.match(await page.locator('#reviewDraft').innerText(), /main\.tex:19[\s\S]*From the PDF, page 1: “Gaussian integral”/);
+    await page.keyboard.type('Which integral?');
+    await page.keyboard.press('Control+Enter');
+    await wait(() => document.querySelectorAll('#reviewList .rvThread').length === 1);
+    const [first] = threads();
+    assert.deepEqual([info(first).origin, info(first).pdf, info(first).file, info(first).anchor.quote],
+      ['pdf', { page: 1, text: 'Gaussian integral' }, 'main.tex', 'Gaussian integral']);
+    assert.match(await page.locator('#reviewList').innerText(), /From the PDF, page 1/);
+
+    // Text from an \input file lands in that file.
+    assert.ok(await selectInPdf('small project'));
+    await page.locator('#pdfComment').click();
+    await wait(() => !document.querySelector('#reviewDraft').hidden);
+    assert.equal(await draftQuote(), 'small project');
+    assert.match(await page.locator('#reviewDraft .rvWhere').textContent(), /^sections\/introduction\.tex:3$/);
+    await page.keyboard.type('Small?');
+    await page.keyboard.press('Control+Enter');
+    await wait(() => document.querySelectorAll('#reviewList .rvThread').length === 2);
+
+    // Words the source writes differently: "Section 1 promised" is Section~\ref{sec:intro} promised in the source.
+    assert.ok(await selectInPdf('Section', 'promised'));
+    await page.locator('#pdfComment').click();
+    await wait(() => !document.querySelector('#reviewDraft').hidden);
+    assert.equal(await draftQuote(), 'Section~\\ref{sec:intro} promised');
+    await page.locator('#reviewDraft button', { hasText: 'Cancel' }).click();
+    await wait(() => document.querySelector('#reviewDraft').hidden);
+
+    // Open threads are marked in the PDF margin; a marker opens the thread at its text.
+    await wait(() => document.querySelectorAll('#pdf .rvPdfMark').length === 2);
+    await page.locator(`#pdf .rvPdfMark[data-thread="${first}"]`).click();
+    await wait(async () => (await import('/static/util.js')).state.current === 'main.tex' &&
+                           /Which integral\?/.test(document.querySelector('.CodeMirror .rvCard')?.innerText || ''));
+    assert.equal(await page.evaluate(async () => (await import('/static/editor.js')).cm.getSelection()), 'Gaussian integral');
+
+    // A double-click in the PDF still jumps to the source, and leaves no Comment button behind.
+    const jump = page.waitForResponse(response => response.url().includes('/api/synctex/edit?'));
+    await page.locator('#pdf .textLayer span', { hasText: 'Some mathematics' }).first().dblclick();
+    assert.equal((await (await jump).json()).path, 'main.tex');
+    await pause(); await pause();
+    assert.equal(await page.locator('#pdfComment').isHidden(), true);
+
+    // The markers are drawn again on a new PDF, and a resolved thread loses its marker.
+    await page.locator('#compileBtn').click();
+    await wait(() => /compiled/.test(document.querySelector('#status').textContent), null, 2400);
+    await wait(() => document.querySelectorAll('#pdf .rvPdfMark').length === 2, null, 600);
+    await page.locator('#reviewList .rvThread', { hasText: 'Small?' }).locator('button[aria-label="Resolve"]').click();
+    await wait(() => document.querySelectorAll('#pdf .rvPdfMark').length === 1);
+    assert.deepEqual(errors, []); assert.deepEqual(external, []);
+    console.log('Browser passed: comment from a PDF selection on the same words in the source, in an \\input file, with words the source writes differently, margin markers opening the thread at its text, double-click SyncTeX unchanged, markers redrawn after a compile and removed when resolved.');
+  } finally {
+    if (browser) await browser.close();
+    if (server.exitCode === null && server.signalCode === null) {
+      const stopped = new Promise(resolve => server.once('close', resolve)); server.kill('SIGINT'); await stopped;
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

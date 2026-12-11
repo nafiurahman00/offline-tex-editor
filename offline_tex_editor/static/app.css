@@ -484,3 +484,12 @@ button.rvIcon.armed { color: var(--panel); background: var(--err); border-color:
 .CodeMirror .cm-review-gutter { width: 18px; }
 .rvGutter { display: grid; place-items: center; height: 100%; color: var(--warn); cursor: pointer; }
 .rvGutter .ic { width: 14px; height: 14px; }
+/* Comments from the PDF: the button at a selection, and markers in the page margin */
+#pdfComment { position: absolute; z-index: 5; display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px;
+              box-shadow: var(--shadow); }
+#pdfComment .ic { width: 15px; height: 15px; }
+.rvPdfMark { position: absolute; left: 6px; z-index: 3; display: grid; place-items: center; width: 22px; height: 22px;
+             padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--warn);
+             box-shadow: 0 1px 3px rgba(0, 0, 0, .2); cursor: pointer; }
+.rvPdfMark:hover { border-color: var(--warn); }
+.rvPdfMark .ic { width: 14px; height: 14px; }

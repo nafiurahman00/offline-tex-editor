@@ -3,10 +3,12 @@
 // edits (anchor.js). Teammates' comments arrive with a WebDAV sync or a git pull.
 import { $, el, icon, app, state, project, store, api, post, setStatus, confirmClick, debounce } from './util.js';
 import { makeAnchor, findAnchor, posOf } from './anchor.js';
+import { sourceRange } from './pdfanchor.js';
 
 const cm = app.cm;
 let threads = [], gitName = '', draft = null, focused = null, stale = false, refreshing = null;
 let inline = null;              // { id, node }: the thread's card open at its text in the editor
+let lastPlaces = new Map();      // thread id -> {line} or null, from the last render
 const GUTTER = 'cm-review-gutter';
 const marks = new Map();       // thread id -> { doc, mark, key }: the underline of an open thread in an open document
 const watched = new WeakSet(); // documents whose reloads from disk put the underlines back
@@ -195,14 +197,66 @@ export function startComment() {
   const doc = cm.getDoc();
   let from = doc.getCursor('from'), to = doc.getCursor('to');
   if (from.line === to.line && from.ch === to.ch) { from = { line: from.line, ch: 0 }; to = { line: from.line, ch: doc.getLine(from.line).length }; }
+  beginDraft(path, doc, from, to);
+}
+
+// A comment to write on doc's text from..to; `pdf` ({page, text}) when it was selected in the PDF.
+function beginDraft(path, doc, from, to, pdf = null) {
   if (!doc.getRange(from, to).trim()) { setStatus('select the text to comment on', 'err'); return; }
   cancelDraft();
-  draft = { path, doc, mark: doc.markText(from, to, { className: 'cm-review-draft' }) };
+  draft = { path, doc, pdf, mark: doc.markText(from, to, { className: 'cm-review-draft' }) };
   app.showTab('review');
   renderDraft();
   render();
   $('reviewText').focus();
 }
+
+// ---------- comments made on the PDF ----------
+// Selecting text in the PDF shows a Comment button; SyncTeX gives the source line where the selection starts, and its
+// words are found in the source around that line (pdfanchor.js), or the whole line is used.
+const pdfButton = el('button', { id: 'pdfComment', className: 'primary', hidden: true, title: 'Comment on the selected text' },
+  icon('comment'), 'Comment');
+$('pdfWrap').append(pdfButton);
+const hidePdfButton = () => { pdfButton.hidden = true; };
+
+function pdfSelection() {
+  const sel = getSelection();
+  if (!sel.rangeCount || sel.isCollapsed || !sel.toString().trim()) return null;
+  const range = sel.getRangeAt(0), start = range.startContainer.parentElement?.closest('#pdf .page');
+  return start && $('pdf').contains(range.endContainer) ? { range, page: start, text: sel.toString() } : null;
+}
+
+$('pdf').addEventListener('mouseup', () => setTimeout(() => {
+  const s = pdfSelection();
+  if (!s || stale) return hidePdfButton();
+  const rects = [...s.range.getClientRects()].filter(r => r.width), last = rects[rects.length - 1], wrap = $('pdfWrap');
+  if (!last) return hidePdfButton();
+  const box = wrap.getBoundingClientRect();
+  pdfButton.style.left = `${Math.min(last.right - box.left + wrap.scrollLeft + 4, wrap.scrollWidth - 110)}px`;
+  pdfButton.style.top = `${last.bottom - box.top + wrap.scrollTop + 4}px`;
+  pdfButton.hidden = false;
+}, 0));
+$('pdfWrap').addEventListener('mousedown', e => { if (e.target !== pdfButton && !pdfButton.contains(e.target)) hidePdfButton(); });
+pdfButton.addEventListener('mousedown', e => e.preventDefault());   // keep the selection
+
+pdfButton.onclick = async () => {
+  const s = pdfSelection(), pages = app.pdfPages?.();
+  hidePdfButton();
+  if (!s || !pages) return;
+  const i = +s.page.dataset.page, scale = pages.scales[i - 1], at = s.page.getBoundingClientRect();
+  const first = [...s.range.getClientRects()].find(r => r.width);
+  const x = (first.left + 1 - at.left) / scale, y = (first.top + first.height / 2 - at.top) / scale;
+  const r = await api(`/api/synctex/edit?page=${i}&x=${x.toFixed(1)}&y=${y.toFixed(1)}`);
+  if (!r.ok || !r.path) { setStatus(r.error || 'no source for that text in the PDF (compile again?)', 'err'); return; }
+  if (!(await app.openFile(r.path, r.line))) return;
+  const doc = cm.getDoc(), text = textOf(doc), found = sourceRange(text, r.line, s.text);
+  const line = Math.min(r.line, doc.lineCount()) - 1;
+  const [from, to] = found ? [posOf(text, found.from), posOf(text, found.to)]
+                           : [{ line, ch: 0 }, { line, ch: doc.getLine(line).length }];
+  if (!found) setStatus('the selected words are not in the source as such: the comment is on the whole line', 'ok');
+  beginDraft(r.path, doc, from, to, { page: i, text: s.text.replace(/\s+/g, ' ').trim().slice(0, 2000) });
+};
+
 
 function cancelDraft() {
   if (!draft) return;
@@ -215,6 +269,7 @@ function renderDraft() {
   const pos = draft.mark.find();
   $('reviewDraft').replaceChildren(
     el('div', { className: 'rvWhere' }, `${draft.path}:${pos ? pos.from.line + 1 : '?'}`),
+    draft.pdf ? el('div', { className: 'rvMeta' }, `From the PDF, page ${draft.pdf.page}: “${short(draft.pdf.text)}”`) : null,
     el('blockquote', {}, short(pos ? draft.doc.getRange(pos.from, pos.to, '\n') : '')),
     el('textarea', { id: 'reviewText', rows: 3, placeholder: 'Your comment (Ctrl/Cmd+Enter to send)',
                      onkeydown: e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submitDraft(); }
@@ -232,7 +287,8 @@ async function submitDraft() {
   if (!pos || app.docOf(draft.path) !== draft.doc) { cancelDraft(); note('The text to comment on is gone: select it again.'); return; }
   const full = textOf(draft.doc);
   const anchor = makeAnchor(full, indexOf(draft.doc, pos.from), indexOf(draft.doc, pos.to));
-  const r = await send('/api/comments/new', { file: draft.path, anchor, text, author: name });
+  const r = await send('/api/comments/new', { file: draft.path, anchor, text, author: name,
+                                              ...(draft.pdf ? { origin: 'pdf', pdf: draft.pdf } : {}) });
   if (!r) return;
   cancelDraft(); focused = r.id; replace(r);
 }
@@ -315,6 +371,7 @@ function threadCard(t, where) {
       el('button', { className: 'link rvWhere', title: 'Show it in the source', onclick: () => go(t) },
         where ? `${t.file}:${where.line}` : `${t.file}: the commented text was changed or removed`),
       resolveButton(t), bin),
+    t.pdf ? el('div', { className: 'rvMeta' }, `From the PDF, page ${t.pdf.page}`) : null,
     el('blockquote', {}, short(t.anchor.quote)),
     ...t.comments.map(c => commentRow(c, button => del(c.id, button))),
     t.resolved ? el('div', { className: 'rvMeta' }, `Resolved by ${t.resolved_by}, ${when(t.resolved_at)}`) : null,
@@ -332,6 +389,7 @@ async function render() {
     return;
   }
   const show = $('reviewFilter').value, at = await places();
+  lastPlaces = at; markPdf();
   const shown = threads.filter(t => show === 'all' || (show === 'resolved') === t.resolved);
   const placed = shown.filter(t => at.get(t.id)), gone = shown.filter(t => !at.get(t.id));
   placed.sort((a, b) => a.file.localeCompare(b.file) || at.get(a.id).line - at.get(b.id).line);
@@ -352,6 +410,34 @@ async function render() {
 cm.on('changes', debounce(() => {
   if (!$('reviewPane').hidden && threads.some(t => t.file === state.current)) render();
 }, 400));
+
+// ---------- open threads marked in the PDF margin ----------
+// SyncTeX gives each thread's place in the PDF; a marker beside it opens the thread at its text.
+const pdfSpots = new Map();   // "file:line" -> {page, y} or null, for the PDF on screen
+let marking = 0;
+async function markPdf() {
+  const run = ++marking, pages = app.pdfPages?.();
+  document.querySelectorAll('#pdf .rvPdfMark').forEach(m => m.remove());
+  if (!pages || stale) return;
+  for (const t of threads) {
+    const where = lastPlaces.get(t.id);
+    if (t.resolved || !where) continue;
+    const key = `${t.file}:${where.line}`;
+    if (!pdfSpots.has(key)) {
+      const r = await api(`/api/synctex/view?path=${encodeURIComponent(t.file)}&line=${where.line}`);
+      if (run !== marking) return;   // a newer marking took over
+      pdfSpots.set(key, r.ok && r.page ? { page: r.page, y: r.y } : null);
+    }
+    const spot = pdfSpots.get(key), page = spot && pages.els[spot.page - 1];
+    if (!page) continue;
+    const mark = el('button', { className: 'rvPdfMark', title: `${t.comments.length} comment${t.comments.length > 1 ? 's' : ''}: ${short(t.comments[0].text)}`,
+                                ariaLabel: 'Open the comments here', dataset: { thread: t.id },
+                                onclick: async () => { app.showTab('review'); await go(t); openInline(t.id); } }, icon('comment'));
+    mark.style.top = `${Math.max(0, spot.y * pages.scales[spot.page - 1] - 10)}px`;
+    page.append(mark);
+  }
+}
+app.onPdfShown = () => { pdfSpots.clear(); hidePdfButton(); markPdf(); };
 
 $('reviewAdd').onclick = startComment;
 $('reviewFilter').onchange = render;

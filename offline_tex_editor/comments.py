@@ -55,6 +55,14 @@ def anchor_field(value):
     return {'quote': quote, 'prefix': prefix, 'suffix': suffix, 'line': line}
 
 
+def pdf_field(value):
+    """Where a comment made on the PDF was made: {page, text} (the page from 1, the text selected there)."""
+    if not isinstance(value, dict) or not isinstance(value.get('page'), int) or isinstance(value.get('page'), bool) or \
+            value['page'] < 1:
+        raise CommentError('the PDF page of the comment is not valid')
+    return {'page': value['page'], 'text': text_field(value.get('text'), 'the text selected in the PDF', MAX_QUOTE)}
+
+
 def now():
     return datetime.now(timezone.utc)
 

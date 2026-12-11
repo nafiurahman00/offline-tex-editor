@@ -66,6 +66,12 @@ underline following edits and the anchor saved, the cursor picking out its threa
 teammate's comment arriving as files, a file loaded again from disk, a page showing another project being refused,
 and deleting. It requires Playwright and Chromium; set `COMMENTS_TEST_PORT` to change its test port (9003 by default).
 
+`node tests/pdfcomments.browser.cjs` compiles the example and comments on text selected in the PDF: the comment lands
+on the same words in the source (also in an `\input` file, and when the source writes them differently), margin
+markers open the thread at its text, double-click SyncTeX still works, and markers follow a new compile and resolving.
+It requires Playwright, Chromium, `latexmk` and `synctex`; set `PDF_COMMENTS_TEST_PORT` to change its test port (9005
+by default).
+
 `node tests/submitcheck.browser.cjs` checks the Download panel's checks before submitting on a document with an
 undefined reference and citation, a wide line, a TODO, an author in the PDF properties, acknowledgements, a
 self-citation and a GitHub link: each is listed and opens its line, page-limit and double-blind findings are marked

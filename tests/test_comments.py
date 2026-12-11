@@ -133,6 +133,17 @@ class Comments(ServerCase):
                                                               root='/x'))[1]['reload'])
         self.assertEqual(len(self.get('/api/comments')[1]['threads'][0]['comments']), 1)
 
+    def test_comment_made_on_the_pdf(self):
+        t = self.new(origin='pdf', pdf={'page': 1, 'text': 'small project for trying'})
+        self.assertEqual((t['origin'], t['pdf']), ('pdf', {'page': 1, 'text': 'small project for trying'}))
+        self.assertEqual(self.get('/api/comments')[1]['threads'][0]['pdf'], {'page': 1, 'text': 'small project for trying'})
+        base = dict(file='sections/introduction.tex', anchor=ANCHOR, text='Hi', author='Ada')
+        for extra in ({'origin': 'email'}, {'origin': 'pdf'}, {'origin': 'pdf', 'pdf': {'page': 0, 'text': 'x'}},
+                      {'origin': 'pdf', 'pdf': {'page': True, 'text': 'x'}}, {'origin': 'pdf', 'pdf': {'page': 1, 'text': ' '}}):
+            with self.subTest(extra=extra):
+                self.assertEqual(self.post('/api/comments/new', dict(base, **extra))[0], 400)
+        self.assertIsNone(self.new()['pdf'])   # a comment on the source has no PDF place
+
     @unittest.skipIf(os.name == 'nt', 'symbolic links need extra rights on Windows')
     def test_comments_folder_linked_outside_the_project(self):
         outside = Path(self.tmp.name).resolve() / 'elsewhere'
