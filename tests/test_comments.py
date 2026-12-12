@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from offline_tex_editor import comments, project, server  # noqa: E402
+from offline_tex_editor import comments, gitapi, project, server  # noqa: E402
 from test_server import ServerCase, write  # noqa: E402
 
 ANCHOR = {'quote': 'small project', 'prefix': 'This is a ', 'suffix': ' for trying the editor.', 'line': 3}
@@ -193,6 +193,105 @@ class Comments(ServerCase):
         subprocess.run(['git', 'init', '-q'], cwd=self.root, check=True)
         subprocess.run(['git', 'config', 'user.name', 'Ada Lovelace'], cwd=self.root, check=True)
         self.assertEqual(self.get('/api/comments')[1]['author'], 'Ada Lovelace')
+
+
+class TeamGit(unittest.TestCase):
+    """Two co-authors commenting in their own clones of one repository, and syncing with the Git panel (gitapi.sync).
+    Every action is a new file, so their commits never conflict, whichever way the histories are combined."""
+
+    def git(self, cwd, *args):
+        return subprocess.run(['git', *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+    def setUp(self):
+        if shutil.which('git') is None:
+            self.skipTest('git is not installed')
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name).resolve()
+        remote, self.a, self.b = base / 'remote.git', base / 'ada', base / 'bob'
+        self.git(base, 'init', '-q', '--bare', '-b', 'main', str(remote))
+        shutil.copytree(Path(__file__).resolve().parent.parent / 'example', self.a)
+        (self.a / '.gitignore').write_text('build/\n')
+        self.git(self.a, 'init', '-q', '-b', 'main')
+        self.identity(self.a)
+        self.git(self.a, 'add', '-A')
+        self.git(self.a, 'commit', '-qm', 'base')
+        self.git(self.a, 'remote', 'add', 'origin', str(remote))
+        self.git(self.a, 'push', '-q', '-u', 'origin', 'main')
+        self.git(base, 'clone', '-q', str(remote), str(self.b))
+        self.identity(self.b)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def identity(self, repo):
+        for k, v in (('user.name', 'Test'), ('user.email', 'test@example.invalid'), ('commit.gpgsign', 'false')):
+            self.git(repo, 'config', k, v)
+
+    def safe(self, root):
+        def resolve(rel):
+            p = (root / rel).resolve()
+            if root not in p.parents:
+                raise PermissionError(rel)
+            return p
+        return resolve
+
+    def commit(self, root, message):
+        gitapi.stage(root, [], everything=True)
+        gitapi.commit(root, message)
+
+    def threads(self, root):
+        return {t['id']: (sorted(c['text'] for c in t['comments']), t['resolved'])
+                for t in comments.threads(root, self.safe(root))}
+
+    def both_sync(self, mode):
+        """Ada pushes first; Bob then combines both histories with `mode` and pushes; Ada pulls the result."""
+        self.assertFalse(gitapi.sync(self.a, mode).get('conflict'))
+        r = gitapi.sync(self.b, mode)
+        self.assertFalse(r.get('conflict') or r.get('diverged'), r)
+        self.assertEqual((r['ahead'], r['behind'], r['state']), (0, 0, None), r)
+        r = gitapi.sync(self.a, mode)
+        self.assertEqual((r['ahead'], r['behind'], r['state']), (0, 0, None), r)
+
+    def check_merged(self, mode):
+        t = comments.create(self.a, 'sections/introduction.tex', ANCHOR, 'Too informal?', 'Ada', self.safe(self.a))
+        self.commit(self.a, 'a comment')
+        self.both_sync(mode)
+        self.assertEqual(self.threads(self.b), {t['id']: (['Too informal?'], False)})
+        # at the same time: both reply to the thread, Bob resolves it, and each starts a thread of their own
+        comments.add(self.a, t['id'], 'comment', 'Ada', self.safe(self.a), text='Or is it fine?')
+        mine = comments.create(self.a, 'main.tex', {**ANCHOR, 'line': 1}, 'Title?', 'Ada', self.safe(self.a))
+        comments.add(self.b, t['id'], 'comment', 'Bob', self.safe(self.b), text='Reworded it.')
+        comments.add(self.b, t['id'], 'resolve', 'Bob', self.safe(self.b))
+        theirs = comments.create(self.b, 'refs.bib', {**ANCHOR, 'line': 2}, 'Year?', 'Bob', self.safe(self.b))
+        self.commit(self.a, 'ada')
+        self.commit(self.b, 'bob')
+        self.both_sync(mode)
+        want = {t['id']: (['Or is it fine?', 'Reworded it.', 'Too informal?'], True),
+                mine['id']: (['Title?'], False), theirs['id']: (['Year?'], False)}
+        for root in (self.a, self.b):
+            self.assertEqual(self.threads(root), want)
+            self.assertEqual(gitapi.status(root)['files'], [])
+        self.assertEqual(self.git(self.a, 'rev-parse', 'HEAD'), self.git(self.b, 'rev-parse', 'HEAD'))
+
+    def test_merge(self):
+        self.check_merged('merge')
+
+    def test_rebase(self):
+        self.check_merged('rebase')
+
+    def test_a_reply_to_a_thread_deleted_meanwhile_goes_with_it(self):
+        t = comments.create(self.a, 'sections/introduction.tex', ANCHOR, 'Too informal?', 'Ada', self.safe(self.a))
+        self.commit(self.a, 'a comment')
+        self.both_sync('merge')
+        comments.delete(self.a, t['id'], self.safe(self.a))
+        comments.add(self.b, t['id'], 'comment', 'Bob', self.safe(self.b), text='Reworded it.')
+        self.commit(self.a, 'deleted')
+        self.commit(self.b, 'replied')
+        self.both_sync('merge')
+        for root in (self.a, self.b):   # no conflict; Bob's reply stays as a file, in a folder that is no thread
+            self.assertEqual(self.threads(root), {})
+            left = [json.loads(p.read_text()) for p in (root / '.comments' / t['id']).iterdir()]
+            self.assertEqual([(x['type'], x['text']) for x in left], [('comment', 'Reworded it.')])
 
 
 class CommentFiles(unittest.TestCase):
