@@ -14,6 +14,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -667,6 +668,43 @@ class ReviewComments(DavCase):
         self.sync(self.b)
         self.assertEqual(comments.threads(self.b, self.safe(self.b)), [])
         self.assertFalse(any(n.startswith('.comments/') for n in self.dav.files()))
+
+
+    def test_threads_started_resolved_and_reopened_at_the_same_time(self):
+        self.both()
+        anchor = {'quote': 'Line 3', 'prefix': '', 'suffix': ' of the', 'line': 3}
+        t = comments.create(self.a, 'intro.tex', anchor, 'Too long?', 'Alice', self.safe(self.a))
+        self.sync(self.a)
+        self.sync(self.b)
+        # both start a thread on the same words; Alice resolves the first one and, a little later, Bob reopens it
+        mine = comments.create(self.a, 'intro.tex', anchor, 'Split it?', 'Alice', self.safe(self.a))
+        theirs = comments.create(self.b, 'intro.tex', anchor, 'Cite it?', 'Bob', self.safe(self.b))
+        comments.add(self.a, t['id'], 'resolve', 'Alice', self.safe(self.a))
+        time.sleep(0.01)   # actions are ordered by their time, to the millisecond
+        comments.add(self.b, t['id'], 'reopen', 'Bob', self.safe(self.b))
+        for root in (self.a, self.b, self.a):
+            r = self.sync(root)
+            self.assertEqual((r['conflicts'], r['copies']), ([], []))
+        for root in (self.a, self.b):
+            got = {x['id']: (x['comments'][0]['text'], x['resolved']) for x in comments.threads(root, self.safe(root))}
+            self.assertEqual(got, {t['id']: ('Too long?', False), mine['id']: ('Split it?', False),
+                                   theirs['id']: ('Cite it?', False)})
+
+    def test_a_reply_to_a_thread_deleted_meanwhile_goes_with_it(self):
+        self.both()
+        anchor = {'quote': 'Line 3', 'prefix': '', 'suffix': ' of the', 'line': 3}
+        t = comments.create(self.a, 'intro.tex', anchor, 'Too long?', 'Alice', self.safe(self.a))
+        self.sync(self.a)
+        self.sync(self.b)
+        comments.delete(self.a, t['id'], self.safe(self.a))
+        comments.add(self.b, t['id'], 'comment', 'Bob', self.safe(self.b), text='Agreed.')
+        for root in (self.a, self.b, self.a):
+            r = self.sync(root)
+            self.assertEqual((r['conflicts'], r['copies']), ([], []))
+        for root in (self.a, self.b):   # Bob's reply stays as a file, in a folder that is no thread
+            self.assertEqual(comments.threads(root, self.safe(root)), [])
+            left = [json.loads(p.read_text()) for p in (root / '.comments' / t['id']).iterdir()]
+            self.assertEqual([(x['type'], x['text']) for x in left], [('comment', 'Agreed.')])
 
 
 class Folders(DavCase):
