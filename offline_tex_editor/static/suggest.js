@@ -45,6 +45,8 @@ function preambleEnd(text) {
 
 // ---------- every edit, while suggesting mode is on ----------
 const hooked = new WeakSet();
+const conflictNoted = new WeakSet();   // documents told that edits in their conflict blocks are not marked
+
 function hook(doc) {
   if (hooked.has(doc)) return;
   hooked.add(doc);
@@ -74,6 +76,10 @@ function beforeChange(doc, change) {
   if (from === to && !inserted) return;
   const direction = change.origin === '+delete' ? (lastKey === 'Delete' ? 'forward' : 'back') : null;
   const plan = planEdit(text, from, to, inserted, me, { direction, preambleEnd: preambleEnd(text) });
+  if (plan.conflict && !conflictNoted.has(doc)) {
+    conflictNoted.add(doc);
+    setStatus('Edits in a merge conflict (<<<<<<< … >>>>>>>) are not marked as suggestions: keep the right side, and suggesting goes on as before', 'ok');
+  }
   if (plan.kind === 'allow') return;
   if (plan.kind === 'refuse') return stop(plan.reason);
   const start = at.pos(plan.from);

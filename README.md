@@ -294,6 +294,10 @@ TeX installation, so reports are welcome.
 - Suggestions are coloured in the editor. Click one to accept (✓) or reject (✕) it there; the Review panel lists them
   all by file, with **Accept all** and **Reject all** for each file. Accepting and rejecting edit the open file: save
   to keep the result, or press Ctrl/Cmd+Z to undo it
+- In a team, suggestions sync like any other edit. Two people who start suggesting before they sync both add their
+  author line; a WebDAV sync, or a pull in the Git panel, keeps both lines instead of reporting a conflict. When a
+  sync does stop with a conflict in the text, your edits in the conflict (`<<<<<<<` … `>>>>>>>`) are not marked, so you
+  can keep the right side with suggesting still on
 - `\usepackage[final]{changes}` hides the marks in the PDF, for example for a submission
 
 ## What's new

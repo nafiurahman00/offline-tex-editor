@@ -1,7 +1,7 @@
 // Tests for suggesting mode (offline_tex_editor/static/tracked.js). Run with: node --test tests/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseChanges, authorsOf, authorId, preambleEdit, decide, planEdit } from '../offline_tex_editor/static/tracked.js';
+import { parseChanges, authorsOf, authorId, preambleEdit, decide, planEdit, conflictBlocks } from '../offline_tex_editor/static/tracked.js';
 
 const ME = 'AL';
 // Apply one edit as the editor would: `marked` has | at the cursor, or « » around a selection. Returns the text with |
@@ -233,3 +233,33 @@ test('edits in a comment change only the comment', () => {
   assert.equal(edit('% one|\n% two', '', 'forward'), '% one|% two');                // two comments joined: nothing shows
   assert.equal(edit('\\url{http://a.org/%20} |b', 'x'), '\\url{http://a.org/%20} \\added[id=AL]{x|}b');
 });
+
+test('a merge conflict is resolved without marks, and its markers stay at the start of their lines', () => {
+  const block = '<<<<<<< this computer\nThe \\added[id=AL]{big} cat.\n=======\nThe \\added[id=GH]{small} cat.\n>>>>>>> server';
+  const text = `Before.\n${block}\nAfter.\n`;
+  assert.deepEqual(conflictBlocks(text), [{ from: 8, to: 8 + block.length }]);
+  assert.deepEqual(conflictBlocks('x <<<<<<< not at the start\n'), []);
+  // half resolved: what is left of a block
+  assert.deepEqual(conflictBlocks('<<<<<<< a\nours\n=======\ntheirs\n'), [{ from: 0, to: 22 }]);
+  assert.deepEqual(conflictBlocks('ours\n=======\ntheirs\n>>>>>>> b\n'), [{ from: 5, to: 29 }]);
+  assert.deepEqual(conflictBlocks('kept\n>>>>>>> b\n<<<<<<< c\n'), [{ from: 5, to: 14 }, { from: 15, to: 24 }]);
+  // keeping one side: the other side and the markers go, unmarked
+  const at = text.indexOf('<<<<<<<'), mid = text.indexOf('=======');
+  assert.equal(edit(text.slice(0, at) + '«' + text.slice(at, mid + 8) + '»' + text.slice(mid + 8), ''),
+    'Before.\n|The \\added[id=GH]{small} cat.\n>>>>>>> server\nAfter.\n');
+  assert.equal(edit(text.replace('>>>>>>> server\n', '«>>>>>>> server\n»'), ''), 'Before.\n' + block.split('\n>>>>>>>')[0] + '\n|After.\n');
+  assert.equal(edit(text.replace('big', 'b|ig'), 'x'), text.replace('big', 'bx|ig'));
+  // in two steps, either way round: the marker left over goes unmarked too
+  const half = edit(text.slice(0, at) + '«' + text.slice(at, mid + 8) + '»' + text.slice(mid + 8), '').replace('|', '');
+  assert.equal(edit(half.replace('>>>>>>> server\n', '«>>>>>>> server\n»'), ''), 'Before.\nThe \\added[id=GH]{small} cat.\n|After.\n');
+  const other = text.replace('<<<<<<< this computer\n', '');
+  assert.equal(edit(other.replace('=======', '«=======').replace('>>>>>>> server\n', '>>>>>>> server\n»'), ''),
+    'Before.\nThe \\added[id=AL]{big} cat.\n|After.\n');
+  // the edges of a block: reaching in from outside is refused; outside it, suggesting goes on
+  assert.match(edit(text.replace('Before.\n', 'Before.|\n'), '', 'forward'), /^refused: .*merge conflict/);
+  assert.match(edit(text.replace('Before.\n<', 'Bef«ore.\n<»'), 'x'), /^refused: .*merge conflict/);
+  assert.match(edit(text.replace('server\nAfter', 'server|\nAfter'), '', 'forward'), /^refused: .*merge conflict/);
+  assert.equal(edit(text.replace('After', '|After'), 'x'), text.replace('After', '\\added[id=AL]{x|}After'));
+  assert.equal(edit(text.replace('Before', 'Before|'), '!'), text.replace('Before', 'Before\\added[id=AL]{!|}'));
+});
+

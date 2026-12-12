@@ -293,7 +293,38 @@ function edgeProblem(text, from, to, inserting, math) {
 //   {kind: 'allow'}                            let the edit happen as it is (in a comment, when only the comment changes)
 //   {kind: 'refuse', reason}                   do nothing, and say why
 //   {kind: 'replace', from, to, text, cursor}  put `text` in place of from..to instead; cursor is in the new text
+// The conflicts a merge left in the text, each from the start of its first marker line to the end of its last: a
+// whole block (<<<<<<< … ======= … >>>>>>>), or what is left of one while it is being resolved (a marker line on its
+// own, or the markers that remain and the text between them).
+const MARKER = /^(?:<<<<<<<|>>>>>>>|\|\|\|\|\|\|\|)(?: [^\n]*)?$|^=======$/gm;
+export function conflictBlocks(text) {
+  const marks = [...text.matchAll(MARKER)].map(m => ({ kind: m[0].slice(0, 7), from: m.index, to: m.index + m[0].length }));
+  const out = [];
+  for (let i = 0; i < marks.length; i++) {
+    let j = i;
+    while (j + 1 < marks.length && marks[j].kind !== '>>>>>>>' && marks[j + 1].kind !== '<<<<<<<') j++;
+    out.push({ from: marks[i].from, to: marks[j].to });
+    i = j;
+  }
+  return out;
+}
+
+// Resolving a merge conflict picks one side's text, and both sides are already marked as they should be: edits in a
+// conflict block pass unmarked (marking them would also move the markers off the start of their lines, so neither
+// git nor the WebDAV sync would see the conflict any more). An edit reaching into a block from outside is refused.
+function conflictPlan(text, from, to) {
+  for (const b of conflictBlocks(text)) {
+    const inside = from >= b.from && from <= b.to && to <= b.to + (from < b.to && text[b.to] === '\n' ? 1 : 0);
+    if (inside) return { kind: 'allow', conflict: true };
+    if (from <= b.to && to >= b.from && from !== to)
+      return { kind: 'refuse', reason: 'This edit reaches into a merge conflict (<<<<<<< … >>>>>>>): resolve the conflict block on its own first' };
+  }
+  return null;
+}
+
 export function planEdit(text, from, to, inserted, me, { direction = null, preambleEnd = 0 } = {}) {
+  const conflict = conflictPlan(text, from, to);
+  if (conflict) return conflict;
   const changes = parseChanges(text), removed = text.slice(from, to);
   const mine = c => c.id === me;
   const no = why => ({ kind: 'refuse', reason: `Suggesting mode cannot mark this: it would take in ${why}` });
