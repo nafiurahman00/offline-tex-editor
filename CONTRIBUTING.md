@@ -82,6 +82,12 @@ ways on dark pages, the setting kept across recompiles and reloads, and a downlo
 one. It requires Playwright, Chromium, `pdflatex` and `synctex`; set `DARK_TEST_PORT` to change its test port (8995
 by default).
 
+`node tests/zoom.browser.cjs` checks zooming the PDF: the buttons and keys, Ctrl+scroll around the pointer, a touchpad
+pinch and a two-finger touch pinch sent through Chrome's own input (none may zoom the page itself), pages scrollable
+to their left edge, only nearby pages drawn when zoomed in, PDF find, and the zoom kept across a recompile and a
+reload, all without downloading the PDF again to zoom. It requires Playwright, Chromium and `pdflatex`; set
+`ZOOM_TEST_PORT` to change its test port (9023 by default).
+
 The Python tests start the real server on a free port against temporary projects; `tests/test_webdav.py` also runs
 a small WebDAV server of its own. Tests that need `git`, `latexmk`/`synctex`, `xelatex`, `biber`, `texcount` or
 `latexdiff` are skipped when those are missing; CI installs them all.

@@ -215,7 +215,10 @@ TeX installation, so reports are welcome.
 **The PDF**
 - [Split and Separate views](#view-options): keep the editor and PDF side by side, or switch between
   Editor and PDF tabs without losing unsaved edits or scroll positions
-- Preview that keeps its scroll position across recompiles; zoom and page navigation
+- Preview that keeps its scroll position (and zoom) across recompiles; page navigation
+- Zoom the PDF only, not the whole page: pinch on a touchpad or touch screen, or Ctrl/Cmd+scroll, over the PDF
+  zooms around the pointer; − and + step from 25% to 400%, and the percentage between them (or Ctrl/Cmd+0) fits
+  the page width again. Ctrl/Cmd+= and − zoom the PDF when the pointer or the focus is on it
 - Dark PDF pages: use the document icon in the top bar to toggle, and the adjacent selector to choose from
   37 dark and eight warm beige palettes, Classic Light, classic inversion, or Match editor. Pictures are recolored
   too; downloaded PDFs are unchanged
