@@ -62,8 +62,9 @@ With the optional companion installed or in a neighboring checkout, set `DOWNLOA
 grammar suggestions and downloads together.
 
 `node tests/launch.browser.cjs` checks using the editor without a terminal: the card that explains how to install TeX
-when it is missing (and **Check again** finding it), and **Quit** on the start page and in the editor, which saves
-first; each Quit must stop the server. It requires Playwright and Chromium; set `LAUNCH_TEST_PORT` to change its
+when it is missing (and **Check again** finding it), the ⚙ menu's switches for shell escape and grammar checking (the
+grammar part only when the checker is installed or checked out next to the editor), and **Quit** on the start page
+and in the editor, which saves first; each Quit must stop the server. It requires Playwright and Chromium; set `LAUNCH_TEST_PORT` to change its
 first port (9021 by default; it uses the next one too).
 
 `node tests/submitcheck.browser.cjs` checks the Download panel's checks before submitting on a document with an

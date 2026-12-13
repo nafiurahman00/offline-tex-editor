@@ -10,14 +10,19 @@
   MiKTeX and MacTeX are added (on Windows, also the PATH that installers saved in the registry since).
 - tex_status: what is missing to compile, for the setup card.
 - log_to_file: under pythonw there is no console, and sys.stdout and sys.stderr are None.
+- preferences: settings made in the browser that would otherwise need a command-line option (grammar checking,
+  shell escape per project). They are kept in the user data folder, never in a project, so that a shared project
+  cannot turn shell escape on by itself.
 """
 import glob
+import json
 import os
 import plistlib
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import urllib.request
 from pathlib import Path
 
@@ -27,6 +32,7 @@ APP = 'Offline TeX Editor'
 ID = 'offline-tex-editor'
 ICONS = Path(__file__).resolve().parent / 'static'
 ARGS = ['-m', 'offline_tex_editor', '--open', '--reuse']
+preferences_lock = threading.Lock()
 
 
 def system(platform=None):
@@ -297,3 +303,42 @@ def log_to_file(home=None):
     sys.stdout = sys.stdout or f
     sys.stderr = sys.stderr or f
     return log
+
+
+def preferences_file():
+    return data_home() / 'preferences.json'
+
+
+def load_preferences():
+    try:
+        prefs = json.loads(preferences_file().read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return prefs if isinstance(prefs, dict) else {}
+
+
+def save_preferences(**changes):
+    """Merge changes into the preferences file. Raises OSError when it cannot be written."""
+    with preferences_lock:
+        prefs = {**load_preferences(), **changes}
+        path = preferences_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_suffix('.tmp')
+        temp.write_text(json.dumps(prefs, indent=2) + '\n', encoding='utf-8')
+        temp.replace(path)
+        return prefs
+
+
+def shell_escape_projects():
+    roots = load_preferences().get('shell_escape_projects')
+    return [r for r in roots if isinstance(r, str)] if isinstance(roots, list) else []
+
+
+def shell_escape_allowed(root):
+    return str(Path(root).resolve()) in shell_escape_projects()
+
+
+def allow_shell_escape(root, on):
+    root = str(Path(root).resolve())
+    roots = [r for r in shell_escape_projects() if r != root]
+    save_preferences(shell_escape_projects=roots + [root] if on else roots)
