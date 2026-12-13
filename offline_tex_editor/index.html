@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="vendor/codemirror/codemirror.min.css">
 <link rel="stylesheet" href="vendor/codemirror/addon/dialog/dialog.min.css">
 <link rel="stylesheet" href="static/app.css">
+<link rel="stylesheet" href="static/setup.css">
 </head>
 <body>
 <!-- Icons, drawn as 24×24 line art: <svg class="ic"><use href="#i-name"/></svg>, or icon('name') in the scripts -->
@@ -73,6 +74,8 @@
   <hr>
   <div class="row"><button id="wcBtn">Count words</button><span class="muted" id="wcNote"></span></div>
   <div id="wcOut"></div>
+  <hr>
+  <div class="row"><button id="quitBtn" title="Save all files and stop the editor (it runs on this computer until you quit)">Quit the editor</button></div>
   <hr>
   <div class="keys">
     <kbd>Ctrl/Cmd+S</kbd><span>Save</span>
@@ -287,6 +290,7 @@
           <span id="findCount" aria-live="polite"></span>
           <button id="findPrev" title="Previous match (Shift+Enter)">↑</button><button id="findNext" title="Next match (Enter)">↓</button><button id="findClose" title="Close (Esc)">×</button>
         </div>
+        <section id="texSetup" class="texSetup" aria-label="Install TeX" hidden></section>
         <div id="pdfWrap" title="Double-click to jump to the source"><div id="pdf"><div id="pdfEmpty">No PDF yet.</div></div></div>
       </section>
     </div>

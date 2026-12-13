@@ -33,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, quote, urlparse, urlsplit
 
-from . import __version__, ai, gitapi, github, latexlog, project, webdav
+from . import __version__, ai, gitapi, github, latexlog, launcher, project, webdav
 
 HERE = Path(__file__).resolve().parent
 STATIC = {'static': HERE / 'static', 'vendor': HERE / 'vendor'}
@@ -920,13 +920,7 @@ def h_ai_request(b):
 
 def projects_home():
     """A place for projects opened from ZIP/GitHub or made from a template."""
-    if os.name == 'nt':
-        base = Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData' / 'Local')
-    elif sys.platform == 'darwin':
-        base = Path.home() / 'Library' / 'Application Support'
-    else:
-        base = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local' / 'share')
-    return base / 'offline-tex-editor' / 'projects'
+    return launcher.data_home() / 'projects'
 
 
 def project_dir_name(value):
@@ -1220,11 +1214,13 @@ PROJECT_POST_ROUTES = {
     '/api/project/github/repos': lambda b: github.repositories(),
     '/api/project/new': project_new,
     '/api/project/recent/open': project_recent_open,
+    '/api/app/quit': lambda b: quit_editor(),
 }
 
 
 GET_ROUTES = {
     '/api/project/status': lambda q: active_project(),
+    '/api/app/setup': lambda q: launcher.tex_status(),
     '/api/project/recent': lambda q: {'projects': recent_projects()},
     '/api/ai/providers': lambda q: ai_manager.providers(),
     '/api/ai/status': lambda q: ai_manager.status(q['id']),
@@ -1369,7 +1365,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path in ('/', '/index.html', '/welcome'):
                 page = 'welcome.html' if u.path == '/welcome' or ROOT is None else 'index.html'
                 return self.send(200, (HERE / page).read_bytes(), 'text/html; charset=utf-8', PAGE_CSP)
-            if u.path.startswith('/api/project/'):
+            if u.path.startswith(('/api/project/', '/api/app/')):
                 route = GET_ROUTES.get(u.path)
                 if route:
                     return self.send(200, route(q))
@@ -1458,6 +1454,17 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = os.name != 'nt'
 
 
+SERVER = None   # the running server, for /api/app/quit
+
+
+def quit_editor():
+    """Stop the server (the editor's Quit button), once this request has been answered."""
+    if SERVER is None:
+        raise UserError('the editor is not running as a server')
+    threading.Timer(0.3, SERVER.shutdown).start()
+    return {'stopping': True}
+
+
 def make_server(host, port):
     """Listen on host:port, or on the first free port from 8765 when port is None."""
     cls = Server
@@ -1465,9 +1472,11 @@ def make_server(host, port):
         cls = type('Server6', (Server,), {'address_family': socket.AF_INET6})
     ports = [port] if port else list(range(DEFAULT_PORT, DEFAULT_PORT + 20))
     err = None
+    global SERVER
     for p in ports:
         try:
-            return cls((host, p), Handler)
+            SERVER = cls((host, p), Handler)
+            return SERVER
         except OSError as e:
             err = e
     if port:
@@ -1491,6 +1500,12 @@ def main(argv=None):
     ap.add_argument('--host', default='127.0.0.1', help='bind address (default: 127.0.0.1, local only)')
     ap.add_argument('--port', type=int, help=f'port (default: the first free one from {DEFAULT_PORT})')
     ap.add_argument('--open', action='store_true', help='open the editor in the default browser')
+    ap.add_argument('--reuse', action='store_true',
+                    help='without --root: if an editor is already running on this computer, open that one instead of '
+                         'starting another (what the shortcut does)')
+    ap.add_argument('--shortcut', action='store_true',
+                    help='add a shortcut with the editor\'s icon (applications menu, Start menu or ~/Applications, and '
+                         'the desktop) that starts the editor and opens it, then exit')
     ap.add_argument('--no-initial-compile', action='store_true')
     ap.add_argument('--grammar', action='store_true',
                     help='enable local grammar and spelling checks (installed package or neighboring offline-grammar-checker checkout)')
@@ -1509,6 +1524,14 @@ def main(argv=None):
                     help='user name for --webdav; the password is asked for, unless it is in ~/.netrc')
     ap.add_argument('--version', action='version', version=f'%(prog)s {__version__}')
     a = ap.parse_args(argv)
+    launcher.log_to_file()   # started from a shortcut on Windows (pythonw), there is no console to write to
+    if a.shortcut:
+        try:
+            made = launcher.create_shortcut()
+        except OSError as e:
+            raise SystemExit(f'--shortcut: {e}')
+        print('Added the Offline TeX Editor shortcut:\n' + '\n'.join(f'  {p}' for p in made), flush=True)
+        return None
     if a.new:
         if a.webdav:
             ap.error('--new and --webdav go separately: start the project with --new, then connect it in the '
@@ -1549,6 +1572,7 @@ def run_editor(a):
             remember_project(ROOT)
         except ValueError as e:
             raise SystemExit(str(e))
+    launcher.add_tex_to_path()   # a shortcut's PATH often lacks the TeX distribution
     missing = [t for t in ('latexmk', 'synctex') if shutil.which(t) is None]
     if missing:
         print(f'warning: {" and ".join(missing)} not found on PATH; install a TeX distribution such as TeX Live',
@@ -1558,6 +1582,13 @@ def run_editor(a):
               'edit files, push with your git credentials and sync with your WebDAV password', flush=True)
     if SHELL_ESCAPE:
         print('warning: --shell-escape lets this project run programs on your computer when it compiles', flush=True)
+    if a.reuse and a.root is None and a.port is None and a.host in ('127.0.0.1', 'localhost'):
+        running = launcher.running_editor(range(DEFAULT_PORT, DEFAULT_PORT + 20))
+        if running:
+            print(f'The editor is already running: {running}', flush=True)
+            if a.open:
+                webbrowser.open(running)
+            return None
     srv = make_server(a.host, a.port)
     port = srv.server_address[1]
     shown = 'localhost' if a.host in WILDCARD_HOSTS else (f'[{a.host}]' if ':' in a.host else a.host)

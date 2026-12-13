@@ -1,0 +1,299 @@
+"""Starting the editor without a terminal.
+
+- create_shortcut: a shortcut with the editor's icon that starts it and opens it in the browser. On Linux, a desktop
+  entry in the applications menu (and on the desktop); on Windows, a shortcut in the Start menu and on the desktop,
+  started with pythonw so no console window stays open; on macOS, an app in ~/Applications.
+- running_editor: the address of an editor that is already running, so that a second click on the shortcut opens it
+  instead of starting another one.
+- add_tex_to_path: programs started from a shortcut, or before the computer was restarted after installing TeX,
+  often have a PATH without the TeX distribution. When latexmk is not on the PATH, the usual places of TeX Live,
+  MiKTeX and MacTeX are added (on Windows, also the PATH that installers saved in the registry since).
+- tex_status: what is missing to compile, for the setup card.
+- log_to_file: under pythonw there is no console, and sys.stdout and sys.stderr are None.
+"""
+import glob
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+from . import __version__
+
+APP = 'Offline TeX Editor'
+ID = 'offline-tex-editor'
+ICONS = Path(__file__).resolve().parent / 'static'
+ARGS = ['-m', 'offline_tex_editor', '--open', '--reuse']
+
+
+def system(platform=None):
+    platform = platform or sys.platform
+    return 'windows' if platform.startswith('win') else 'macos' if platform == 'darwin' else 'linux'
+
+
+def data_home(platform=None, env=None, home=None):
+    """The editor's user data folder (as server.projects_home uses)."""
+    env, home = os.environ if env is None else env, Path.home() if home is None else home
+    kind = system(platform)
+    if kind == 'windows':
+        base = Path(env.get('LOCALAPPDATA') or home / 'AppData' / 'Local')
+    elif kind == 'macos':
+        base = home / 'Library' / 'Application Support'
+    else:
+        base = Path(env.get('XDG_DATA_HOME') or home / '.local' / 'share')
+    return base / ID
+
+
+def launch(python=None, platform=None):
+    """What a shortcut runs: (program, arguments, folder to start in). The folder is the source checkout when the
+    editor runs from one (python -m then finds the package there), else None."""
+    python = Path(python or sys.executable)
+    if system(platform) == 'windows' and python.name.lower() == 'python.exe' and python.with_name('pythonw.exe').is_file():
+        python = python.with_name('pythonw.exe')
+    source = ICONS.parent.parent
+    checkout = source if (source / 'pyproject.toml').is_file() else None
+    return python, list(ARGS), checkout
+
+
+# ---------- Linux ----------
+
+def desktop_arg(arg):
+    """One argument of a desktop entry's Exec line, quoted as the Desktop Entry Specification asks."""
+    if arg and not re.search(r'[\s"\'\\><~|&;$*?#()`=]', arg):
+        out = arg
+    else:
+        out = '"' + re.sub(r'(["`$\\])', r'\\\1', arg) + '"'
+    return out.replace('\\', '\\\\').replace('%', '%%')   # the string escapes, applied before the quoting rule
+
+
+def desktop_entry(python, args, workdir, icon):
+    lines = ['[Desktop Entry]', 'Type=Application', f'Name={APP}', 'GenericName=LaTeX editor',
+             'Comment=Write and compile LaTeX documents on your computer',
+             'Exec=' + ' '.join(desktop_arg(str(a)) for a in [python, *args]),
+             f'Icon={icon}', 'Terminal=false', 'StartupNotify=false',
+             'Categories=Office;Publishing;', 'Keywords=LaTeX;TeX;PDF;BibTeX;paper;']
+    if workdir:
+        lines.insert(6, f'Path={workdir}')
+    return '\n'.join(lines) + '\n'
+
+
+def desktop_folder(home, env):
+    """The user's desktop folder, or None."""
+    if shutil.which('xdg-user-dir'):
+        try:
+            out = subprocess.run(['xdg-user-dir', 'DESKTOP'], capture_output=True, text=True, timeout=10, env=env)
+            path = Path(out.stdout.strip())
+            if out.returncode == 0 and path.is_dir() and path != home:
+                return path
+        except (OSError, subprocess.SubprocessError):
+            pass
+    path = home / 'Desktop'
+    return path if path.is_dir() else None
+
+
+def linux_shortcut(python, args, workdir, home, env, desktop=True):
+    data = Path(env.get('XDG_DATA_HOME') or home / '.local' / 'share')
+    icon = data / 'icons' / 'hicolor' / '256x256' / 'apps' / f'{ID}.png'
+    icon.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ICONS / 'app-icon.png', icon)
+    scalable = data / 'icons' / 'hicolor' / 'scalable' / 'apps' / f'{ID}.svg'
+    scalable.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ICONS / 'app-icon.svg', scalable)
+    entry = desktop_entry(python, args, workdir, icon)
+    menu = data / 'applications' / f'{ID}.desktop'
+    menu.parent.mkdir(parents=True, exist_ok=True)
+    menu.write_text(entry, encoding='utf-8')
+    made = [menu]
+    folder = desktop_folder(home, env) if desktop else None
+    if folder:
+        on_desktop = folder / f'{ID}.desktop'
+        on_desktop.write_text(entry, encoding='utf-8')
+        on_desktop.chmod(0o755)   # file managers start only executable desktop files, and GNOME also wants them trusted
+        if shutil.which('gio'):
+            subprocess.run(['gio', 'set', str(on_desktop), 'metadata::trusted', 'true'], capture_output=True, timeout=10,
+                           env=env)
+        made.append(on_desktop)
+    if shutil.which('update-desktop-database'):
+        subprocess.run(['update-desktop-database', str(menu.parent)], capture_output=True, timeout=30, env=env)
+    return made
+
+
+# ---------- Windows ----------
+
+# The values come in environment variables, so no path is ever parsed as PowerShell code.
+POWERSHELL = r'''
+$shell = New-Object -ComObject WScript.Shell
+$folders = @([Environment]::GetFolderPath('Programs'))
+if ($env:OTE_DESKTOP -eq '1') { $folders += [Environment]::GetFolderPath('Desktop') }
+foreach ($folder in $folders) {
+  if (-not $folder) { continue }
+  $link = $shell.CreateShortcut((Join-Path $folder ($env:OTE_NAME + '.lnk')))
+  $link.TargetPath = $env:OTE_TARGET
+  $link.Arguments = $env:OTE_ARGS
+  $link.WorkingDirectory = $env:OTE_DIR
+  $link.IconLocation = $env:OTE_ICON + ',0'
+  $link.Description = 'Write and compile LaTeX documents on your computer'
+  $link.Save()
+  Write-Output $link.FullName
+}
+'''
+
+
+def windows_shortcut(python, args, workdir, home, env, desktop=True):
+    powershell = shutil.which('powershell.exe') or shutil.which('powershell') or shutil.which('pwsh')
+    if not powershell:
+        raise OSError('PowerShell is needed to make a Windows shortcut')
+    run_env = dict(env, OTE_NAME=APP, OTE_TARGET=str(python), OTE_ARGS=subprocess.list2cmdline(args),
+                   OTE_DIR=str(workdir or home), OTE_ICON=str(ICONS / 'app-icon.ico'), OTE_DESKTOP='1' if desktop else '0')
+    p = subprocess.run([powershell, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
+                        POWERSHELL], capture_output=True, text=True, timeout=60, env=run_env)
+    if p.returncode != 0:
+        raise OSError((p.stderr or p.stdout).strip() or 'PowerShell could not make the shortcut')
+    return [Path(line) for line in p.stdout.splitlines() if line.strip()]
+
+
+# ---------- macOS ----------
+
+def macos_shortcut(python, args, workdir, home, env, desktop=True):
+    app = home / 'Applications' / f'{APP}.app'
+    contents = app / 'Contents'
+    (contents / 'MacOS').mkdir(parents=True, exist_ok=True)
+    (contents / 'Resources').mkdir(parents=True, exist_ok=True)
+    with open(contents / 'Info.plist', 'wb') as f:
+        plistlib.dump({'CFBundleName': APP, 'CFBundleDisplayName': APP, 'CFBundleIdentifier': 'io.github.offline-tex-editor',
+                       'CFBundleExecutable': ID, 'CFBundleIconFile': 'app-icon', 'CFBundlePackageType': 'APPL',
+                       'CFBundleShortVersionString': __version__, 'LSUIElement': True}, f)
+    shutil.copyfile(ICONS / 'app-icon.icns', contents / 'Resources' / 'app-icon.icns')
+    quote = lambda s: "'" + str(s).replace("'", "'\\''") + "'"
+    script = contents / 'MacOS' / ID
+    script.write_text('\n'.join([
+        '#!/bin/sh',
+        '# Apps get a short PATH: add the system one, with MacTeX (/Library/TeX/texbin, from /etc/paths.d).',
+        '[ -x /usr/libexec/path_helper ] && eval "$(/usr/libexec/path_helper -s)"',
+        f'cd {quote(workdir or home)} || exit 1',
+        'exec ' + ' '.join(quote(a) for a in [python, *args]), '']), encoding='utf-8')
+    script.chmod(0o755)
+    return [app]
+
+
+def create_shortcut(platform=None, python=None, home=None, env=None, desktop=True):
+    """Make the shortcut for this computer; returns the files made."""
+    home = Path.home() if home is None else Path(home)
+    env = dict(os.environ if env is None else env)
+    python, args, workdir = launch(python, platform)
+    make = {'windows': windows_shortcut, 'macos': macos_shortcut, 'linux': linux_shortcut}[system(platform)]
+    return make(python, args, workdir, home, env, desktop)
+
+
+# ---------- an editor already running ----------
+
+def running_editor(ports, host='127.0.0.1'):
+    """The address of an Offline TeX Editor already listening on one of these ports, or None."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # never through a proxy
+    for port in ports:
+        try:
+            with opener.open(f'http://{host}:{port}/api/project/status', timeout=2) as r:
+                if r.headers.get('Server', '').startswith('OfflineTeXEditor/'):
+                    return f'http://{host}:{port}/'
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+# ---------- finding TeX ----------
+
+def exe(name, platform=None):
+    return name + '.exe' if system(platform) == 'windows' else name
+
+
+def tex_folders(platform=None, env=None, home=None):
+    """Where TeX distributions put their programs, newest TeX Live first."""
+    env, home = os.environ if env is None else env, Path.home() if home is None else home
+    newest = lambda pattern: sorted(glob.glob(pattern), reverse=True)
+    kind = system(platform)
+    if kind == 'windows':
+        local = env.get('LOCALAPPDATA') or str(home / 'AppData' / 'Local')
+        programs = [env.get('ProgramFiles') or r'C:\Program Files', env.get('ProgramFiles(x86)') or '']
+        return [*newest(r'C:\texlive\*\bin\windows'), *newest(r'C:\texlive\*\bin\win*'),
+                os.path.join(local, 'Programs', 'MiKTeX', 'miktex', 'bin', 'x64'),
+                *[os.path.join(p, 'MiKTeX', 'miktex', 'bin', 'x64') for p in programs if p],
+                r'C:\Strawberry\perl\bin']
+    if kind == 'macos':
+        return ['/Library/TeX/texbin', '/opt/homebrew/bin', '/usr/local/bin', *newest('/usr/local/texlive/*/bin/*'),
+                *newest(str(home / 'Library' / 'TinyTeX' / 'bin' / '*'))]
+    return [*newest('/usr/local/texlive/*/bin/*'), *newest('/opt/texlive/*/bin/*'),
+            *newest(str(home / 'texlive' / '*' / 'bin' / '*')), *newest(str(home / '.TinyTeX' / 'bin' / '*'))]
+
+
+def registry_path():
+    """The PATH that Windows installers saved (for the computer, then the user), which a program started earlier does
+    not have yet."""
+    import winreg
+    out = []
+    for root, key in ((winreg.HKEY_LOCAL_MACHINE, r'SYSTEM\CurrentControlSet\Control\Session Manager\Environment'),
+                      (winreg.HKEY_CURRENT_USER, 'Environment')):
+        try:
+            with winreg.OpenKey(root, key) as k:
+                value = winreg.QueryValueEx(k, 'Path')[0]
+        except OSError:
+            continue
+        out += [os.path.expandvars(d) for d in value.split(';') if d.strip()]
+    return out
+
+
+def add_tex_to_path(platform=None, env=None, folders=None):
+    """When latexmk is not on the PATH, add a folder that has it (and, on Windows, one with Perl, which MiKTeX's latexmk
+    needs). Changes env (os.environ by default); returns the folders added."""
+    env = os.environ if env is None else env
+    kind = system(platform)
+    if folders is None:
+        folders = tex_folders(platform, env)
+        if kind == 'windows':
+            try:
+                folders = registry_path() + folders
+            except (ImportError, OSError):
+                pass
+    sep = ';' if kind == 'windows' else ':'
+    added = []
+
+    def find(name):
+        return shutil.which(name, path=env.get('PATH', ''))
+
+    for tool in ('latexmk', 'perl') if kind == 'windows' else ('latexmk',):
+        if find(tool):
+            continue
+        for folder in folders:
+            if folder and os.path.isfile(os.path.join(folder, exe(tool, platform))):
+                env['PATH'] = folder + sep + env.get('PATH', '') if env.get('PATH') else folder
+                added.append(folder)
+                break
+    return added
+
+
+def tex_status(platform=None, env=None):
+    """{'system', 'ready', 'missing': [...]}: what is missing to compile. Looks in the usual places first."""
+    env = os.environ if env is None else env
+    add_tex_to_path(platform, env)
+    path = env.get('PATH', '')
+    found = {t: shutil.which(t, path=path) for t in ('latexmk', 'pdflatex', 'synctex', 'perl')}
+    missing = [t for t in ('latexmk', 'pdflatex', 'synctex') if not found[t]]
+    kind = system(platform)
+    # MiKTeX's latexmk is a Perl script; TeX Live for Windows brings its own Perl.
+    if kind == 'windows' and found['latexmk'] and 'miktex' in found['latexmk'].lower() and not found['perl']:
+        missing.append('perl')
+    return {'system': kind, 'ready': not missing, 'missing': missing}
+
+
+def log_to_file(home=None):
+    """Without a console (pythonw), send output to <user data folder>/editor.log; returns its path, or None."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return None
+    log = data_home(home=home) / 'editor.log'
+    log.parent.mkdir(parents=True, exist_ok=True)
+    f = open(log, 'a', encoding='utf-8', buffering=1)
+    sys.stdout = sys.stdout or f
+    sys.stderr = sys.stderr or f
+    return log

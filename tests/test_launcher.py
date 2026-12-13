@@ -1,0 +1,263 @@
+"""Tests for starting the editor without a terminal (offline_tex_editor/launcher.py, --shortcut, --reuse, Quit and
+the TeX setup card's status). Standard library only:
+
+    python3 -m unittest discover -s tests -v
+"""
+import http.server
+import io
+import os
+import plistlib
+import shutil
+import stat
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.request
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from offline_tex_editor import launcher, server  # noqa: E402
+from test_server import ServerCase  # noqa: E402
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+def executable(path, text='#!/bin/sh\n'):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return path
+
+
+class Shortcuts(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name).resolve() / 'home dir'
+        self.home.mkdir()
+        # a home of its own for xdg-user-dir, gio and update-desktop-database too
+        self.env = {'HOME': str(self.home), 'XDG_CONFIG_HOME': str(self.home / '.config'), 'PATH': os.environ['PATH'],
+                    'XDG_DATA_HOME': str(self.home / '.local' / 'share')}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_what_the_shortcut_runs(self):
+        python, args, workdir = launcher.launch('/usr/bin/python3', 'linux')
+        self.assertEqual((python, args), (Path('/usr/bin/python3'), ['-m', 'offline_tex_editor', '--open', '--reuse']))
+        self.assertEqual(workdir, REPO)   # from a source checkout, python -m finds the package there
+        # on Windows, pythonw, so that no console window stays open
+        bin_dir = self.home / 'Python313'
+        for name in ('python.exe', 'pythonw.exe'):
+            executable(bin_dir / name)
+        self.assertEqual(launcher.launch(bin_dir / 'python.exe', 'win32')[0], bin_dir / 'pythonw.exe')
+        (bin_dir / 'pythonw.exe').unlink()
+        self.assertEqual(launcher.launch(bin_dir / 'python.exe', 'win32')[0], bin_dir / 'python.exe')
+
+    def test_desktop_entry_quoting(self):
+        self.assertEqual(launcher.desktop_arg('/usr/bin/python3'), '/usr/bin/python3')
+        self.assertEqual(launcher.desktop_arg('/home/a b/python'), '"/home/a b/python"')
+        self.assertEqual(launcher.desktop_arg('/x/$HOME`"'), '"/x/\\\\$HOME\\\\`\\\\""')
+        self.assertEqual(launcher.desktop_arg('100%'), '100%%')
+        self.assertEqual(launcher.desktop_arg('--open'), '--open')
+
+    def test_linux(self):
+        (self.home / 'Desktop').mkdir()
+        made = launcher.create_shortcut('linux', python='/opt/py env/bin/python3', home=self.home, env=self.env)
+        menu = self.home / '.local/share/applications/offline-tex-editor.desktop'
+        self.assertEqual(made, [menu, self.home / 'Desktop' / 'offline-tex-editor.desktop'])
+        entry = menu.read_text()
+        self.assertIn('\nName=Offline TeX Editor\n', entry)
+        self.assertIn('\nExec="/opt/py env/bin/python3" -m offline_tex_editor --open --reuse\n', entry)
+        self.assertIn(f'\nPath={REPO}\n', entry)
+        self.assertIn('\nTerminal=false\n', entry)
+        icon = self.home / '.local/share/icons/hicolor/256x256/apps/offline-tex-editor.png'
+        self.assertIn(f'\nIcon={icon}\n', entry)
+        self.assertEqual(icon.read_bytes(), (REPO / 'offline_tex_editor/static/app-icon.png').read_bytes())
+        self.assertTrue((self.home / '.local/share/icons/hicolor/scalable/apps/offline-tex-editor.svg').is_file())
+        on_desktop = made[1]
+        self.assertEqual(on_desktop.read_text(), entry)
+        self.assertTrue(os.access(on_desktop, os.X_OK))
+        # again: the same files, rewritten; and with no desktop folder, the menu entry only
+        shutil.rmtree(self.home / 'Desktop')
+        self.assertEqual(launcher.create_shortcut('linux', python='/usr/bin/python3', home=self.home, env=self.env), [menu])
+
+    def test_macos(self):
+        made = launcher.create_shortcut('darwin', python="/Users/o'neil/py/bin/python3", home=self.home, env=self.env)
+        app = self.home / 'Applications' / 'Offline TeX Editor.app'
+        self.assertEqual(made, [app])
+        with open(app / 'Contents/Info.plist', 'rb') as f:
+            info = plistlib.load(f)
+        self.assertEqual((info['CFBundleExecutable'], info['CFBundleIconFile'], info['LSUIElement']),
+                         ('offline-tex-editor', 'app-icon', True))
+        self.assertTrue((app / 'Contents/Resources/app-icon.icns').is_file())
+        script = app / 'Contents/MacOS/offline-tex-editor'
+        self.assertTrue(os.access(script, os.X_OK))
+        text = script.read_text()
+        self.assertIn('/usr/libexec/path_helper -s', text)   # MacTeX's folder, which apps do not get
+        self.assertIn(f"cd '{REPO}' || exit 1\n", text)
+        self.assertIn("exec '/Users/o'\\''neil/py/bin/python3' '-m' 'offline_tex_editor' '--open' '--reuse'\n", text)
+
+    def test_windows(self):
+        bin_dir = self.home / 'Python313'
+        for name in ('python.exe', 'pythonw.exe'):
+            executable(bin_dir / name)
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append((cmd, kw['env']))
+            return type('Done', (), {'returncode': 0, 'stdout': 'C:\\Start\\Offline TeX Editor.lnk\r\nC:\\Desk\\Offline TeX Editor.lnk\r\n', 'stderr': ''})()
+
+        with patch.object(launcher.shutil, 'which', return_value='C:\\pwsh\\powershell.exe'), \
+                patch.object(launcher.subprocess, 'run', run):
+            made = launcher.create_shortcut('win32', python=bin_dir / 'python.exe', home=self.home, env=self.env)
+        self.assertEqual(made, [Path('C:\\Start\\Offline TeX Editor.lnk'), Path('C:\\Desk\\Offline TeX Editor.lnk')])
+        (cmd, env), = calls
+        self.assertEqual(cmd[:2], ['C:\\pwsh\\powershell.exe', '-NoProfile'])
+        self.assertNotIn(str(bin_dir), cmd[-1])   # paths go in the environment, never into the script
+        self.assertEqual((env['OTE_TARGET'], env['OTE_ARGS'], env['OTE_DIR'], env['OTE_DESKTOP']),
+                         (str(bin_dir / 'pythonw.exe'), '-m offline_tex_editor --open --reuse', str(REPO), '1'))
+        self.assertTrue(env['OTE_ICON'].endswith('app-icon.ico'))
+        with patch.object(launcher.shutil, 'which', return_value=None):
+            with self.assertRaises(OSError):
+                launcher.create_shortcut('win32', python=bin_dir / 'python.exe', home=self.home, env=self.env)
+
+    def test_the_command_line_option(self):
+        with patch.object(server.launcher, 'create_shortcut', return_value=[Path('/a/b.desktop')]) as make, \
+                patch('builtins.print') as out:
+            self.assertIsNone(server.main(['--shortcut']))
+        make.assert_called_once_with()
+        self.assertIn('/a/b.desktop', str(out.call_args))
+        with patch.object(server.launcher, 'create_shortcut', side_effect=OSError('PowerShell is needed')):
+            with self.assertRaises(SystemExit) as e:
+                server.main(['--shortcut'])
+        self.assertIn('PowerShell is needed', str(e.exception))
+
+
+class FindingTeX(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+        self.empty = self.base / 'empty'
+        self.empty.mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_added_when_not_on_the_path(self):
+        tex = self.base / 'texlive/2026/bin/x86_64-linux'
+        for tool in ('latexmk', 'pdflatex', 'synctex'):
+            executable(tex / tool)
+        env = {'PATH': str(self.empty)}
+        self.assertEqual(launcher.add_tex_to_path('linux', env, [str(self.base / 'nothing'), str(tex)]), [str(tex)])
+        self.assertEqual(env['PATH'], f'{tex}:{self.empty}')
+        self.assertEqual(launcher.add_tex_to_path('linux', env, [str(tex)]), [])   # found now: nothing to add
+
+    def test_windows_perl_for_miktex(self):
+        miktex, perl = self.base / 'MiKTeX/miktex/bin/x64', self.base / 'Strawberry/perl/bin'
+        executable(miktex / 'latexmk.exe')
+        executable(perl / 'perl.exe')
+        env = {'PATH': str(self.empty)}
+        self.assertEqual(launcher.add_tex_to_path('win32', env, [str(miktex), str(perl)]), [str(miktex), str(perl)])
+        self.assertEqual(env['PATH'], f'{perl};{miktex};{self.empty}')
+
+    def test_status(self):
+        env = {'PATH': str(self.empty)}
+        with patch.object(launcher, 'tex_folders', return_value=[]):
+            self.assertEqual(launcher.tex_status('linux', env),
+                             {'system': 'linux', 'ready': False, 'missing': ['latexmk', 'pdflatex', 'synctex']})
+            tex = self.base / 'MiKTeX' / 'bin'
+            for tool in ('latexmk', 'pdflatex', 'synctex'):
+                executable(tex / tool)
+            env = {'PATH': str(tex)}
+            self.assertEqual(launcher.tex_status('darwin', env), {'system': 'macos', 'ready': True, 'missing': []})
+            self.assertEqual(launcher.tex_status('linux', env)['ready'], True)
+
+    def test_usual_places(self):
+        folders = launcher.tex_folders('darwin', {}, Path('/Users/a'))
+        self.assertEqual(folders[0], '/Library/TeX/texbin')
+        folders = launcher.tex_folders('win32', {'LOCALAPPDATA': 'C:\\Users\\a\\AppData\\Local'}, Path('C:/Users/a'))
+        self.assertIn(os.path.join('C:\\Users\\a\\AppData\\Local', 'Programs', 'MiKTeX', 'miktex', 'bin', 'x64'), folders)
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+
+class Running(unittest.TestCase):
+    def test_finds_only_an_editor(self):
+        editor = server.make_server('127.0.0.1', 0)
+        other = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Quiet)   # another program's web server
+        free = server.make_server('127.0.0.1', 0)
+        free_port = free.server_address[1]
+        free.server_close()
+        try:
+            for s in (editor, other):
+                threading.Thread(target=s.serve_forever, daemon=True).start()
+            e, o = editor.server_address[1], other.server_address[1]
+            self.assertEqual(launcher.running_editor([free_port, o, e]), f'http://127.0.0.1:{e}/')
+            self.assertIsNone(launcher.running_editor([free_port, o]))
+        finally:
+            for s in (editor, other):
+                s.shutdown()
+                s.server_close()
+
+    def test_reuse_opens_the_running_one(self):
+        with patch.object(server.launcher, 'running_editor', return_value='http://127.0.0.1:8765/'), \
+                patch.object(server, 'make_server') as make, patch.object(server.webbrowser, 'open') as browse, \
+                patch.multiple(server, ROOT=None, ALLOWED_HOSTS=set(), ANY_HOST=False, SHELL_ESCAPE=False,
+                               PROJECT_OPTIONS={}, NO_INITIAL_COMPILE=False), patch('builtins.print'):
+            self.assertIsNone(server.main(['--reuse', '--open', '--no-initial-compile']))
+        make.assert_not_called()
+        browse.assert_called_once_with('http://127.0.0.1:8765/')
+        # with a project, or a port, of its own: never someone else's editor
+        with patch.object(server.launcher, 'running_editor') as running, patch.object(server, 'make_server') as make, \
+                patch.multiple(server, ROOT=None, ALLOWED_HOSTS=set(), ANY_HOST=False, SHELL_ESCAPE=False,
+                               PROJECT_OPTIONS={}, NO_INITIAL_COMPILE=False), patch('builtins.print'):
+            make.return_value.server_address = ('127.0.0.1', 8770)
+            server.main(['--reuse', '--port', '8770', '--no-initial-compile'])
+            running.assert_not_called()
+
+
+class LogFile(unittest.TestCase):
+    def test_without_a_console(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(sys, 'stdout', None), \
+                patch.object(sys, 'stderr', io.StringIO()), patch.dict(os.environ, {'XDG_DATA_HOME': d, 'LOCALAPPDATA': d}):
+            log = launcher.log_to_file(home=Path(d))
+            print('hello from pythonw')
+            sys.stdout.close()
+        self.assertEqual(log.name, 'editor.log')
+        self.assertIsNone(launcher.log_to_file())   # with a console: nothing to do
+
+
+class Endpoints(ServerCase):
+    def test_setup_status_without_a_project(self):
+        with patch.object(server, 'ROOT', None):
+            code, data, _ = self.get('/api/app/setup')
+        self.assertEqual(code, 200)
+        self.assertEqual(set(data), {'system', 'ready', 'missing'})
+
+    def test_quit(self):
+        self.assertEqual(self.request('POST', '/api/app/quit', body='{}', headers={'Content-Type': 'text/plain'})[0], 403)
+        self.assertEqual(self.post('/api/app/quit', headers={'Origin': 'https://other.test'})[0], 403)
+        with patch.object(server, 'ROOT', None):   # also from the start page
+            code, data, _ = self.post('/api/app/quit')
+        self.assertEqual((code, data), (200, {'stopping': True}))
+        url = f'http://127.0.0.1:{self.port}/api/project/status'
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(url, timeout=1).close()
+            except OSError:
+                break
+            time.sleep(0.1)
+        else:
+            self.fail('the server is still answering')
+
+
+if __name__ == '__main__':
+    unittest.main()

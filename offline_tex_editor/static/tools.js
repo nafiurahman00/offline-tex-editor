@@ -1,5 +1,6 @@
 // The ⚙ popover: main document, engine, compile only one chapter, draft mode, spell check, word count, shortcuts.
 import { $, el, app, state, project, api, post, setStatus, store } from './util.js';
+import { texSetup, quitEditor } from './setup.js';
 
 const SOURCES = {
   default: 'the default. To use XeLaTeX or LuaLaTeX, put "% !TEX program = xelatex" (or lualatex) on the first line of the main file.',
@@ -70,3 +71,10 @@ $('toolsBtn').onclick = () => $('tools').hidden ? openTools() : closeTools();
 document.addEventListener('mousedown', e => { if (!$('tools').hidden && !$('tools').contains(e.target) && e.target !== $('toolsBtn')) closeTools(); });
 
 Object.assign(app, { refreshSettings, openTools, closeTools });
+
+// Quit saves every open file first; a file that cannot be saved keeps the editor running.
+$('quitBtn').onclick = async () => {
+  closeTools();
+  if (!(await quitEditor(() => app.saveAll()))) setStatus('The editor is still running: save your files, then quit again', 'err');
+};
+texSetup($('texSetup'));

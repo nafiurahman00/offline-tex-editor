@@ -1,4 +1,5 @@
 import { applyTheme } from './themes.js';
+import { texSetup, quitEditor } from './setup.js';
 
 const $ = id => document.getElementById(id);
 let busy = false;
@@ -239,3 +240,6 @@ fetch('/api/project/recent').then(response => response.json()).then(({ projects 
     $('recentProjects').append(button);
   }
 }).catch(() => { $('recentEmpty').querySelector('p').textContent = 'Recent projects could not be loaded.'; });
+
+texSetup($('texSetup'));
+$('quitBtn').onclick = () => quitEditor();

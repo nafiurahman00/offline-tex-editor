@@ -69,6 +69,21 @@ On Windows, run `.\start.cmd` instead of `./start.sh`. Both take the same [optio
 `offline-tex-editor` command. To update later, run `git pull` in the clone. To get the `offline-tex-editor`
 command from the clone instead, run `pip install .` in it.
 
+### Start it like any other app
+
+After installing, run this once:
+
+```bash
+offline-tex-editor --shortcut
+```
+
+It adds Offline TeX Editor, with its icon, to the applications menu (Linux), the Start menu (Windows) or the
+Applications folder in your home folder (macOS), and to the desktop. Opening it starts the editor in the background
+and opens it in your browser, with no terminal; opening it again while it runs opens the browser on the running
+editor. Stop it with **Quit**, at the top of the start page or in the ⚙ menu, which saves your files first. From a
+clone of the source code, `./start.sh --shortcut` (or `.\start.cmd --shortcut`) makes a shortcut that runs the
+clone.
+
 ## Run
 
 Start the editor with a project already selected:
@@ -80,7 +95,7 @@ offline-tex-editor --root path/to/your/project --open
 (From a clone of the source code, run `./start.sh`, or `.\start.cmd` on Windows, with the same options.)
 
 `--open` opens the editor in your browser. Without it, open the address it prints, usually
-http://127.0.0.1:8765/. Stop the editor with Ctrl+C in the terminal.
+http://127.0.0.1:8765/. Stop the editor with Ctrl+C in the terminal, or with **Quit** in the ⚙ menu.
 
 Started without `--root`, it opens the project chooser. From there you can open a folder in place, import a ZIP,
 clone a GitHub repository, or create a new project from a conference, journal or slide template. ZIP imports, GitHub
@@ -117,6 +132,10 @@ IEEEtran, llncs and elsarticle are in `texlive-publishers`).
   `texcount` for the word count, `latexdiff` for the PDF of changes since a commit, and the
   [grammar checker](#grammar-checker) (with Java for its fuller engine)
 - A browser from 2024 or later
+
+If the editor cannot find TeX, the start page (and the editor, where the PDF would be) shows how to install it on
+your system, with a **Check again** button. It also looks in the usual places of TeX Live, MiKTeX and MacTeX, so a
+TeX installed but missing from the PATH, as happens for programs started from a shortcut, is found anyway.
 
 Developed and tested on Linux. It is expected to work on macOS; on Windows it has not yet been tried with a real
 TeX installation, so reports are welcome.
@@ -353,6 +372,8 @@ TeX installation, so reports are welcome.
 | `--port N` | first free from 8765 | port; several projects can be open at once |
 | `--host ADDR` | `127.0.0.1` | bind address; the default is reachable only from your machine |
 | `--open` | off | open the editor in your browser |
+| `--reuse` | off | without `--root`: if an editor is already running, open that one instead of starting another (what the shortcut does) |
+| `--shortcut` | | add the shortcut with the editor's icon (see [Start it like any other app](#start-it-like-any-other-app)), then exit |
 | `--no-initial-compile` | off | skip the compile at start-up |
 | `--grammar` | off | turn on the optional [grammar checker](#grammar-checker), installed separately |
 | `--ai` | on | enable [AI assistance](#ai-assistance) with local models or installed harnesses |
