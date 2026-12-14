@@ -1,5 +1,5 @@
 // Optional Playwright test of a long PDF: only the pages near the view are drawn, pages far away are freed, and
-// find, page numbers and a recompile still work. Uses a temporary project.
+// find, page numbers, a recompile and switching to the Separate view still work. Uses a temporary project.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -80,8 +80,22 @@ const { chromium } = require('playwright');
     assert.ok(Math.abs(await page.evaluate(() => document.querySelector('#pdfWrap').scrollTop) - top) < 2);
     pages = await drawn();
     assert.ok(pages.includes(25) && pages.every(n => n >= 20), `drawn after a recompile: ${pages}`);
+
+    // Switching to the Separate view: no page in view is ever blank (the old images stand in, stretched, until
+    // the pages are drawn at the new size), and the text layer comes back once the view is still.
+    const blankInView = () => page.evaluate(() => {
+      const w = document.querySelector('#pdfWrap').getBoundingClientRect();
+      return [...document.querySelectorAll('#pdf .page')].filter(p => {
+        const b = p.getBoundingClientRect(); return b.bottom > w.top && b.top < w.bottom && !p.querySelector('canvas');
+      }).length;
+    });
+    const narrow = await page.locator('#pdf .page').first().evaluate(e => e.getBoundingClientRect().width);
+    await page.locator('#viewMode').selectOption('separate'); await page.locator('#pdfViewTab').click();
+    for (let n = 0; n < 30; n++) { assert.equal(await blankInView(), 0); await pause(40); }
+    assert.ok(await page.locator('#pdf .page').first().evaluate(e => e.getBoundingClientRect().width) > narrow * 1.5);
+    await wait(() => document.querySelector('#pdf .page[data-page="25"] .textLayer span'), null, 'the text layer');
     assert.deepEqual(errors, []);
-    console.log('long PDF: lazy drawing, freeing, find and recompile work');
+    console.log('long PDF: lazy drawing, freeing, find, recompile and switching view work');
   } catch (error) {
     console.error(output);
     throw error;

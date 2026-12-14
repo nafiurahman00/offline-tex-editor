@@ -23,9 +23,25 @@ const KEEP = 8, KEEP_ZOOMED = 3, ZOOMED = 1.5;
 let view = null;
 let loading = null, renderedWidth = 0, renderedZoom = zoom;
 function newView(doc, pages, els, scales, zoomLevel) {
-  const v = { doc, pages, els, scales, zoom: zoomLevel, drawn: new Map(), gen: [], busy: false, text: new Map(),
+  const v = { doc, pages, els, scales, zoom: zoomLevel, drawn: new Map(), gen: [], busy: false, tasks: [], current: -1,
+              layers: new Map(), placeholders: new Set(), text: new Map(),
               textReady: [], textDivs: [], painted: [] };
-  v.draw = i => { if (!v.drawn.has(i)) v.drawn.set(i, drawPage(v, i).catch(() => {})); return v.drawn.get(i); };
+  v.draw = i => {
+    if (!v.drawn.has(i)) {
+      const p = drawPage(v, i).catch(e => {
+        // Cancelled because the page scrolled away: draw it again when it comes back.
+        if (e?.name === 'RenderingCancelledException' && v.drawn.get(i) === p) { v.drawn.delete(i); v.layers.delete(i); }
+      });
+      v.drawn.set(i, p);
+    }
+    return v.drawn.get(i);
+  };
+  // The page's text layer, once it is drawn.
+  v.layer = i => {
+    if (!v.drawn.has(i)) return Promise.resolve();
+    if (!v.layers.has(i)) v.layers.set(i, addText(v, i, v.drawn.get(i)).catch(() => {}));
+    return v.layers.get(i);
+  };
   return v;
 }
 
@@ -36,16 +52,40 @@ async function drawPage(v, i) {
   // A canvas in GPU memory makes pdf.js several times slower (it reads pixels back while drawing), so pdf.js's
   // viewer keeps page canvases in main memory, as here.
   const ctx = c.getContext('2d', { alpha: false, willReadFrequently: true });
-  await page.render({ canvasContext: ctx, viewport: page.getViewport({ scale: scale * dpr }) }).promise;
-  // Text layer: transparent text over the image, so the PDF's text can be selected, copied and searched.
+  const task = page.render({ canvasContext: ctx, viewport: page.getViewport({ scale: scale * dpr }) });
+  v.tasks[i] = task;
+  try { await task.promise; } finally { if (v.tasks[i] === task) v.tasks[i] = null; }
+  if (v.gen[i] !== gen) return;   // freed meanwhile (scrolled far away)
+  v.els[i].replaceChildren(c, ...v.els[i].querySelectorAll('.mark'));   // also drops a placeholder
+  v.placeholders.delete(i);
+  textSoon(v);
+}
+
+// Text layer: transparent text over the image, so the PDF's text can be selected, copied and searched. It is added
+// once scrolling pauses (see textSoon): laying out its hundreds of spans takes the browser longer than drawing the
+// page, and nobody selects text in the middle of a scroll.
+async function addText(v, i, drawing) {
+  await drawing;
+  if (v.drawn.get(i) !== drawing) return;   // cancelled or freed
+  const gen = v.gen[i], scale = v.scales[i], vp = v.pages[i].getViewport({ scale });
   const t = await pageText(v, i), tl = el('div', { className: 'textLayer' });
   tl.style.setProperty('--scale-factor', scale);
   const layer = new pdfjsLib.TextLayer({ textContentSource: t.content, container: tl, viewport: vp });
   await layer.render();
-  if (v.gen[i] !== gen) return;   // freed meanwhile (scrolled far away)
-  v.els[i].replaceChildren(c, tl, ...v.els[i].querySelectorAll('.mark'));
+  if (v.gen[i] !== gen || v.drawn.get(i) !== drawing) return;
+  v.els[i].querySelector('canvas').after(tl);
   v.textDivs[i] = layer.textDivs;   // textDivs[k] is the span for t.content.items[k]
   paintFind(v, i);
+}
+// Add the missing text layers of drawn pages, nearest to the view first, one per turn, once scrolling has paused.
+function textSoon(v) {
+  clearTimeout(v.textT);
+  if (v !== view || $('pdfPane').hidden) return;
+  const still = performance.now() - lastScroll;
+  if (still < 200) { v.textT = setTimeout(() => textSoon(v), 200 - still); return; }
+  const [a, b] = inView(v), away = i => i < a ? a - i : i > b ? i - b : 0;
+  const todo = [...v.drawn.keys()].filter(i => !v.layers.has(i)).sort((x, y) => away(x) - away(y));
+  if (todo.length) v.layer(todo[0]).then(() => { v.textT = setTimeout(() => textSoon(v), 0); });
 }
 
 function pageText(v, i) {
@@ -93,6 +133,15 @@ async function renderPdf(width, renderZoom) {
     while (last < pages.length - 1 && y + heights[last] < target + wrap.clientHeight) y += heights[last++];
     for (let i = first; i <= last; i++) await v.draw(i);
     const old = view;
+    // Resized (another view mode, a dragged splitter) or zoomed: until they are drawn again, the pages around the
+    // view show their old image stretched to the new size, instead of nothing.
+    if (old && old.pages.length === pages.length && (width !== renderedWidth || renderZoom !== renderedZoom))
+      for (const i of old.drawn.keys()) {
+        const c = old.els[i].querySelector('canvas');
+        if (!c || v.drawn.has(i) || i < first - KEEP_ZOOMED || i > last + KEEP_ZOOMED) continue;
+        c.style.width = c.style.height = '100%'; els[i].prepend(c); v.placeholders.add(i);
+      }
+    old?.tasks.forEach(t => t?.cancel());
     box.replaceChildren(frag); view = v;
     renderedWidth = width; renderedZoom = renderZoom;
     wrap.scrollTop = keepTop * wrap.scrollHeight;
@@ -148,11 +197,13 @@ export async function pdfFacts() {
 $('zoomIn').onclick = () => { app.showPdf(); zoom = Math.min(4, zoom * 1.15); store.set('zoom', zoom); loadPdf(); };
 $('zoomOut').onclick = () => { app.showPdf(); zoom = Math.max(0.3, zoom / 1.15); store.set('zoom', zoom); loadPdf(); };
 // The pane changed size. Nothing to do if its width did not change (the observer also fires once at start-up).
-const refitPdf = debounce(() => {
+// While a splitter is dragged, refitPdf waits for the size to settle; a switch of view mode refits at once.
+function refitNow() {
   if (pdf.rendering) refitPdf();
   else if (!view || $('pdfWrap').clientWidth !== renderedWidth || zoom !== renderedZoom) loadPdf();
   else drawNear(view);
-}, 300);
+}
+const refitPdf = debounce(refitNow, 300);
 window.addEventListener('resize', refitPdf);
 new ResizeObserver(refitPdf).observe($('pdfWrap'));
 
@@ -196,6 +247,10 @@ function drawNear(v) {
   if (v !== view || !v.els.length || $('pdfPane').hidden) return;   // shown again: refitPdf calls this
   const [a, b] = inView(v), keep = v.zoom > ZOOMED ? KEEP_ZOOMED : KEEP;
   for (const i of [...v.drawn.keys()]) if (i < a - keep || i > b + keep) freePage(v, i);
+  for (const i of v.placeholders) if (i < a - keep || i > b + keep) freePage(v, i);
+  textSoon(v);
+  // The page being drawn scrolled away: stop, and draw the pages now in view first.
+  if (v.busy && (v.current < a - 1 || v.current > b + 1)) v.tasks[v.current]?.cancel();
   if (v.busy) return;
   const order = [];
   for (let i = a; i <= b; i++) order.push(i);
@@ -207,11 +262,12 @@ function drawNear(v) {
   if ((next < a || next > b) && still < 150) {
     clearTimeout(v.later); v.later = setTimeout(() => drawNear(v), 150 - still); return;
   }
-  v.busy = true;
-  v.draw(next).finally(() => { v.busy = false; drawNear(v); });
+  v.busy = true; v.current = next;
+  v.draw(next).finally(() => { v.busy = false; v.current = -1; drawNear(v); });
 }
 function freePage(v, i) {
-  v.drawn.delete(i); v.gen[i] = (v.gen[i] || 0) + 1;
+  v.drawn.delete(i); v.layers.delete(i); v.placeholders.delete(i); v.gen[i] = (v.gen[i] || 0) + 1;
+  v.tasks[i]?.cancel();
   v.els[i].querySelectorAll('canvas, .textLayer').forEach(e => e.remove());
   v.textDivs[i] = undefined; v.painted[i] = [];
 }
@@ -375,7 +431,7 @@ async function gotoMatch(n) {
   const old = find.matches[find.cur]; find.cur = (n + total) % total;
   const m = find.matches[find.cur]; showFindCount();
   if (old && old.page !== m.page) paintFind(v, old.page);
-  await v.draw(m.page); if (v !== view) return;
+  await v.draw(m.page); await v.layer(m.page); if (v !== view) return;
   paintFind(v, m.page);
   const e = v.els[m.page].querySelector('.hl.cur'), wrap = $('pdfWrap'); if (!e) return;
   const r = e.getBoundingClientRect(), w = wrap.getBoundingClientRect();
@@ -409,4 +465,4 @@ $('findPrev').onclick = () => gotoMatch(find.cur - 1);
 $('findClose').onclick = closeFind;
 $('findBtn').onclick = openFind;
 
-Object.assign(app, { loadPdf, resetPdf, renderPdfPage, syncToPdf, openFind, refitPdf, pdfFacts });
+Object.assign(app, { refitNow, loadPdf, resetPdf, renderPdfPage, syncToPdf, openFind, refitPdf, pdfFacts });
