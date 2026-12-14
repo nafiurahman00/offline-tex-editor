@@ -74,23 +74,24 @@ async function renderPdf(width, renderZoom) {
     if (!res.ok) { pdf.rendering = false; if (res.status === 404 && !view) $('pdfEmpty').textContent = 'No PDF yet — press Recompile.'; return; }
     const data = await res.arrayBuffer();
     const doc = await pdfjsLib.getDocument({ data, ...OPEN }).promise;
-    const box = $('pdf'), frag = document.createDocumentFragment(), els = [], scales = [], pages = [];
+    const box = $('pdf'), frag = document.createDocumentFragment(), els = [], scales = [], heights = [];
     const avail = width - 28;
-    // 1) lay out every page (cheap), 2) draw the pages near the old scroll position before swapping,
-    // 3) swap, 4) draw the pages near the view as it scrolls.
-    for (let i = 1; i <= doc.numPages; i++) {
-      const page = await doc.getPage(i), base = page.getViewport({ scale: 1 });
-      const scale = (avail / base.width) * renderZoom, vp = page.getViewport({ scale });
-      const div = el('div', { className: 'page', dataset: { page: i } });
+    // 1) lay out every page (cheap), 2) draw the pages that will be in view before swapping, so a recompile does
+    // not flash blank pages, 3) swap, 4) draw the pages near the view as it scrolls.
+    const pages = await Promise.all(Array.from({ length: doc.numPages }, (_, i) => doc.getPage(i + 1)));
+    pages.forEach((page, i) => {
+      const base = page.getViewport({ scale: 1 }), scale = (avail / base.width) * renderZoom, vp = page.getViewport({ scale });
+      const div = el('div', { className: 'page', dataset: { page: i + 1 } });
       div.style.width = vp.width + 'px'; div.style.height = vp.height + 'px';
-      frag.appendChild(div); els.push(div); scales.push(scale); pages.push(page);
-    }
+      frag.appendChild(div); els.push(div); scales.push(scale); heights.push(vp.height + 12);
+    });
     const v = newView(doc, pages, els, scales, renderZoom);
-    const totalH = scales.reduce((a, s, i) => a + pages[i].getViewport({ scale: s }).height + 12, 12);
-    let y = 12, first = 0; const target = keepTop * totalH;
-    for (let i = 0; i < pages.length; i++) { const h = pages[i].getViewport({ scale: scales[i] }).height + 12; if (y + h > target) { first = i; break; } y += h; }
-    const near = [first, first + 1, first + 2].filter(i => i < pages.length);
-    for (const i of near) await v.draw(i);
+    const target = keepTop * heights.reduce((a, h) => a + h, 12);
+    let y = 12, first = 0;
+    while (first < pages.length - 1 && y + heights[first] <= target) y += heights[first++];
+    let last = first;
+    while (last < pages.length - 1 && y + heights[last] < target + wrap.clientHeight) y += heights[last++];
+    for (let i = first; i <= last; i++) await v.draw(i);
     const old = view;
     box.replaceChildren(frag); view = v;
     renderedWidth = width; renderedZoom = renderZoom;
@@ -163,22 +164,29 @@ async function ensurePdf() {
 // ---------- page number ----------
 const pageEls = () => view ? view.els : [];
 function updatePageNum() {
-  const els = pageEls();
-  if (!els.length || document.activeElement === $('pageNum')) return;
-  const wrap = $('pdfWrap'), mid = wrap.scrollTop + wrap.clientHeight / 2;
+  if (!view || !view.els.length || document.activeElement === $('pageNum')) return;
+  const wrap = $('pdfWrap'), mid = wrap.scrollTop + wrap.clientHeight / 2, at = bounds(view);
   let cur = 1;
-  for (let i = 0; i < els.length; i++) { if (els[i].offsetTop <= mid) cur = i + 1; else break; }
+  for (let i = 0; i < at.length; i++) { if (at[i][0] <= mid) cur = i + 1; else break; }
   $('pageNum').value = cur;
 }
-let pageT; $('pdfWrap').addEventListener('scroll', () => { if (!pageT) pageT = requestAnimationFrame(() => { pageT = 0; updatePageNum(); if (view) drawNear(view); }); });
+let pageT, lastScroll = 0;
+$('pdfWrap').addEventListener('scroll', () => { lastScroll = performance.now(); if (!pageT) pageT = requestAnimationFrame(() => { pageT = 0; updatePageNum(); if (view) drawNear(view); }); });
 
+// Where each page starts and ends in the pane. A view's page sizes never change, so they are measured once:
+// reading offsetTop after a page was drawn makes the browser lay out the pane again, on every scroll frame.
+function bounds(v) {
+  const measure = () => v.els.map(e => [e.offsetTop, e.offsetTop + e.offsetHeight]);
+  if (!v.bounds && v.els[0].offsetParent) v.bounds = measure();   // not while the pane is hidden
+  return v.bounds || measure();
+}
 // The first and last page in view.
 function inView(v) {
-  const wrap = $('pdfWrap'), top = wrap.scrollTop, bottom = top + wrap.clientHeight;
-  let a = v.els.findIndex(e => e.offsetTop + e.offsetHeight >= top);
-  if (a < 0) a = v.els.length - 1;
+  const wrap = $('pdfWrap'), top = wrap.scrollTop, bottom = top + wrap.clientHeight, at = bounds(v);
+  let a = at.findIndex(([, end]) => end >= top);
+  if (a < 0) a = at.length - 1;
   let b = a;
-  while (b + 1 < v.els.length && v.els[b + 1].offsetTop <= bottom) b++;
+  while (b + 1 < at.length && at[b + 1][0] <= bottom) b++;
   return [a, b];
 }
 // Forget the canvases of pages far from the view, then draw the pages in view and next to it, one at a time and
@@ -190,9 +198,14 @@ function drawNear(v) {
   if (v.busy) return;
   const order = [];
   for (let i = a; i <= b; i++) order.push(i);
-  order.push(b + 1, a - 1, b + 2);
+  order.push(b + 1, a - 1, b + 2, a - 2, b + 3);
   const next = order.find(i => i >= 0 && i < v.els.length && !v.drawn.has(i));
   if (next === undefined) return;
+  // Pages out of view wait until scrolling pauses, so drawing them does not take frames from the scrolling.
+  const still = performance.now() - lastScroll;
+  if ((next < a || next > b) && still < 150) {
+    clearTimeout(v.later); v.later = setTimeout(() => drawNear(v), 150 - still); return;
+  }
   v.busy = true;
   v.draw(next).finally(() => { v.busy = false; drawNear(v); });
 }

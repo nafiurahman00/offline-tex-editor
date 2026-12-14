@@ -54,7 +54,7 @@ const { chromium } = require('playwright');
     assert.equal(pdfLoads, 1);
     assert.equal(await page.locator('#pdf .page').count(), 30);
     let pages = await drawn();
-    assert.ok(pages.includes(1) && pages.length <= 4, `drawn at the top: ${pages}`);
+    assert.ok(pages.includes(1) && pages.every(n => n <= 6), `drawn at the top: ${pages}`);
 
     // Scrolled to the end, the last pages are drawn and the first ones freed.
     await scrollTo('end');
@@ -79,7 +79,7 @@ const { chromium } = require('playwright');
     assert.equal(pdfLoads, 2);
     assert.ok(Math.abs(await page.evaluate(() => document.querySelector('#pdfWrap').scrollTop) - top) < 2);
     pages = await drawn();
-    assert.ok(pages.includes(25) && !pages.includes(1) && pages.length <= 6, `drawn after a recompile: ${pages}`);
+    assert.ok(pages.includes(25) && pages.every(n => n >= 20), `drawn after a recompile: ${pages}`);
     assert.deepEqual(errors, []);
     console.log('long PDF: lazy drawing, freeing, find and recompile work');
   } catch (error) {
