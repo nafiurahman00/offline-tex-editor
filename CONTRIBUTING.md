@@ -82,6 +82,10 @@ ways on dark pages, the setting kept across recompiles and reloads, and a downlo
 one. It requires Playwright, Chromium, `pdflatex` and `synctex`; set `DARK_TEST_PORT` to change its test port (8995
 by default).
 
+`node tests/longpdf.browser.cjs` checks a 30-page PDF: only the pages near the view are drawn, pages far away are
+freed, the PDF is loaded once at start-up, and find and a recompile still work. It requires Playwright, Chromium
+and `pdflatex`; set `LONG_TEST_PORT` to change its test port (9003 by default).
+
 The Python tests start the real server on a free port against temporary projects; `tests/test_webdav.py` also runs
 a small WebDAV server of its own. Tests that need `git`, `latexmk`/`synctex`, `xelatex`, `biber`, `texcount` or
 `latexdiff` are skipped when those are missing; CI installs them all.

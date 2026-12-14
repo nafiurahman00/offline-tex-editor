@@ -12,27 +12,37 @@ const OPEN = { isEvalSupported: false };
 const pdf = { mtime: null, rendering: false, failures: 0 };
 app.pdf = pdf;
 let zoom = store.get('zoom', 1.0);
+// As in pdf.js's own viewer, only the pages in view and next to it are drawn, one at a time: drawing every page of
+// a 70-page paper kept the editor busy for many seconds after each compile, and scrolling stuttered meanwhile.
+// Pages more than KEEP pages away from the view lose their canvas again (KEEP_ZOOMED zoomed in past ZOOMED, where
+// each canvas is bigger), so memory stays bounded however long the document is.
+const KEEP = 8, KEEP_ZOOMED = 3, ZOOMED = 1.5;
 
 // The PDF on screen: pages, their elements and scales, and per page the draw promise, the indexed text and the
 // text layer's spans. A recompile builds a new view, so work for an old one checks `v === view` and stops.
 let view = null;
-let loading = null, renderedWidth = 0;
-function newView(doc, pages, els, scales) {
-  const v = { doc, pages, els, scales, drawn: new Map(), text: new Map(), textReady: [], textDivs: [], painted: [] };
+let loading = null, renderedWidth = 0, renderedZoom = zoom;
+function newView(doc, pages, els, scales, zoomLevel) {
+  const v = { doc, pages, els, scales, zoom: zoomLevel, drawn: new Map(), gen: [], busy: false, text: new Map(),
+              textReady: [], textDivs: [], painted: [] };
   v.draw = i => { if (!v.drawn.has(i)) v.drawn.set(i, drawPage(v, i).catch(() => {})); return v.drawn.get(i); };
   return v;
 }
 
 async function drawPage(v, i) {
   const page = v.pages[i], scale = v.scales[i], vp = page.getViewport({ scale }), dpr = window.devicePixelRatio || 1;
-  const c = el('canvas');
+  const gen = v.gen[i], c = el('canvas');
   c.width = vp.width * dpr; c.height = vp.height * dpr; c.style.width = vp.width + 'px'; c.style.height = vp.height + 'px';
-  await page.render({ canvasContext: c.getContext('2d'), viewport: page.getViewport({ scale: scale * dpr }) }).promise;
+  // A canvas in GPU memory makes pdf.js several times slower (it reads pixels back while drawing), so pdf.js's
+  // viewer keeps page canvases in main memory, as here.
+  const ctx = c.getContext('2d', { alpha: false, willReadFrequently: true });
+  await page.render({ canvasContext: ctx, viewport: page.getViewport({ scale: scale * dpr }) }).promise;
   // Text layer: transparent text over the image, so the PDF's text can be selected, copied and searched.
   const t = await pageText(v, i), tl = el('div', { className: 'textLayer' });
   tl.style.setProperty('--scale-factor', scale);
   const layer = new pdfjsLib.TextLayer({ textContentSource: t.content, container: tl, viewport: vp });
   await layer.render();
+  if (v.gen[i] !== gen) return;   // freed meanwhile (scrolled far away)
   v.els[i].replaceChildren(c, tl, ...v.els[i].querySelectorAll('.mark'));
   v.textDivs[i] = layer.textDivs;   // textDivs[k] is the span for t.content.items[k]
   paintFind(v, i);
@@ -67,7 +77,7 @@ async function renderPdf(width, renderZoom) {
     const box = $('pdf'), frag = document.createDocumentFragment(), els = [], scales = [], pages = [];
     const avail = width - 28;
     // 1) lay out every page (cheap), 2) draw the pages near the old scroll position before swapping,
-    // 3) swap, 4) draw the rest in the background.
+    // 3) swap, 4) draw the pages near the view as it scrolls.
     for (let i = 1; i <= doc.numPages; i++) {
       const page = await doc.getPage(i), base = page.getViewport({ scale: 1 });
       const scale = (avail / base.width) * renderZoom, vp = page.getViewport({ scale });
@@ -75,7 +85,7 @@ async function renderPdf(width, renderZoom) {
       div.style.width = vp.width + 'px'; div.style.height = vp.height + 'px';
       frag.appendChild(div); els.push(div); scales.push(scale); pages.push(page);
     }
-    const v = newView(doc, pages, els, scales);
+    const v = newView(doc, pages, els, scales, renderZoom);
     const totalH = scales.reduce((a, s, i) => a + pages[i].getViewport({ scale: s }).height + 12, 12);
     let y = 12, first = 0; const target = keepTop * totalH;
     for (let i = 0; i < pages.length; i++) { const h = pages[i].getViewport({ scale: scales[i] }).height + 12; if (y + h > target) { first = i; break; } y += h; }
@@ -83,14 +93,14 @@ async function renderPdf(width, renderZoom) {
     for (const i of near) await v.draw(i);
     const old = view;
     box.replaceChildren(frag); view = v;
-    renderedWidth = width;
+    renderedWidth = width; renderedZoom = renderZoom;
     wrap.scrollTop = keepTop * wrap.scrollHeight;
     $('pageCount').textContent = doc.numPages; updatePageNum();
     const s = await api('/api/status'); pdf.mtime = s.pdf_mtime; pdf.failures = 0;
     pdf.rendering = false;
     old?.doc.destroy();   // free the previous document in the pdf.js worker
     if (find.query) runFind(false);   // same search on the new PDF, without moving the view
-    for (let i = 0; i < pages.length; i++) if (view === v) await v.draw(i);
+    drawNear(v);
   } catch (e) {
     // A PDF being replaced at this moment can fail to parse; the next poll retries. Report repeated failures only.
     if (++pdf.failures >= 3) { console.error('PDF render failed', e); setStatus('PDF render failed: ' + e.message, 'err'); }
@@ -136,8 +146,10 @@ export async function pdfFacts() {
 
 $('zoomIn').onclick = () => { app.showPdf(); zoom = Math.min(4, zoom * 1.15); store.set('zoom', zoom); loadPdf(); };
 $('zoomOut').onclick = () => { app.showPdf(); zoom = Math.max(0.3, zoom / 1.15); store.set('zoom', zoom); loadPdf(); };
+// The pane changed size. Nothing to do if its width did not change (the observer also fires once at start-up).
 const refitPdf = debounce(() => {
-  if (pdf.rendering) refitPdf(); else loadPdf();
+  if (pdf.rendering) refitPdf();
+  else if (!view || $('pdfWrap').clientWidth !== renderedWidth || zoom !== renderedZoom) loadPdf();
 }, 300);
 window.addEventListener('resize', refitPdf);
 new ResizeObserver(refitPdf).observe($('pdfWrap'));
@@ -158,7 +170,37 @@ function updatePageNum() {
   for (let i = 0; i < els.length; i++) { if (els[i].offsetTop <= mid) cur = i + 1; else break; }
   $('pageNum').value = cur;
 }
-let pageT; $('pdfWrap').addEventListener('scroll', () => { if (!pageT) pageT = requestAnimationFrame(() => { pageT = 0; updatePageNum(); }); });
+let pageT; $('pdfWrap').addEventListener('scroll', () => { if (!pageT) pageT = requestAnimationFrame(() => { pageT = 0; updatePageNum(); if (view) drawNear(view); }); });
+
+// The first and last page in view.
+function inView(v) {
+  const wrap = $('pdfWrap'), top = wrap.scrollTop, bottom = top + wrap.clientHeight;
+  let a = v.els.findIndex(e => e.offsetTop + e.offsetHeight >= top);
+  if (a < 0) a = v.els.length - 1;
+  let b = a;
+  while (b + 1 < v.els.length && v.els[b + 1].offsetTop <= bottom) b++;
+  return [a, b];
+}
+// Forget the canvases of pages far from the view, then draw the pages in view and next to it, one at a time and
+// the most useful first, picked again after each page: scrolling past pages does not pile up work for them.
+function drawNear(v) {
+  if (v !== view || !v.els.length) return;
+  const [a, b] = inView(v), keep = v.zoom > ZOOMED ? KEEP_ZOOMED : KEEP;
+  for (const i of [...v.drawn.keys()]) if (i < a - keep || i > b + keep) freePage(v, i);
+  if (v.busy) return;
+  const order = [];
+  for (let i = a; i <= b; i++) order.push(i);
+  order.push(b + 1, a - 1, b + 2);
+  const next = order.find(i => i >= 0 && i < v.els.length && !v.drawn.has(i));
+  if (next === undefined) return;
+  v.busy = true;
+  v.draw(next).finally(() => { v.busy = false; drawNear(v); });
+}
+function freePage(v, i) {
+  v.drawn.delete(i); v.gen[i] = (v.gen[i] || 0) + 1;
+  v.els[i].querySelectorAll('canvas, .textLayer').forEach(e => e.remove());
+  v.textDivs[i] = undefined; v.painted[i] = [];
+}
 $('pageNum').addEventListener('keydown', async ev => {
   if (ev.key === 'Enter') {
     const requestedPage = parseInt($('pageNum').value, 10);
