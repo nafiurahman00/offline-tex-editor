@@ -151,6 +151,7 @@ $('zoomOut').onclick = () => { app.showPdf(); zoom = Math.max(0.3, zoom / 1.15);
 const refitPdf = debounce(() => {
   if (pdf.rendering) refitPdf();
   else if (!view || $('pdfWrap').clientWidth !== renderedWidth || zoom !== renderedZoom) loadPdf();
+  else drawNear(view);
 }, 300);
 window.addEventListener('resize', refitPdf);
 new ResizeObserver(refitPdf).observe($('pdfWrap'));
@@ -192,7 +193,7 @@ function inView(v) {
 // Forget the canvases of pages far from the view, then draw the pages in view and next to it, one at a time and
 // the most useful first, picked again after each page: scrolling past pages does not pile up work for them.
 function drawNear(v) {
-  if (v !== view || !v.els.length) return;
+  if (v !== view || !v.els.length || $('pdfPane').hidden) return;   // shown again: refitPdf calls this
   const [a, b] = inView(v), keep = v.zoom > ZOOMED ? KEEP_ZOOMED : KEEP;
   for (const i of [...v.drawn.keys()]) if (i < a - keep || i > b + keep) freePage(v, i);
   if (v.busy) return;
