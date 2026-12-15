@@ -400,7 +400,9 @@ $('syncBtn').onclick = syncToPdf;
 
 // ---------- find in PDF ----------
 // goal: the page a jump to a match is drawing and scrolling to, kept drawn until then (see drawNear).
-const find = { query: '', matches: [], cur: -1, view: null, run: 0, goal: null };
+// pending: the user asked to go to a match ('search': a new query, 'goto': the next or previous match) and the view
+// is not there yet. If a new PDF replaces the view first, the search that runs on it goes there instead.
+const find = { query: '', matches: [], cur: -1, view: null, run: 0, goal: null, pending: null };
 
 // Wrap this page's matches in highlight spans inside the text layer, after undoing the previous paint.
 function paintFind(v, i) {
@@ -430,11 +432,16 @@ function showFindCount() {
   c.className = find.query && !n ? 'none' : '';
 }
 // Search every page. jump: the query changed, so select the first match from the visible page on and scroll to
-// it; otherwise (a recompile) keep the current match number and leave the view where it is.
+// it; otherwise (a recompile) keep the current match number and leave the view where it is, unless the user asked
+// to go to a match that the new PDF replaced the view before reaching (find.pending).
 async function runFind(jump) {
   const run = ++find.run;
-  // Search the PDF that is loading or arrived while the pane was hidden, not the one it replaces.
-  if (jump && (stale || loading)) { await ensurePdf(); if (run !== find.run) return; }
+  if (jump) {
+    find.pending = 'search';
+    // Search the PDF that is loading or arrived while the pane was hidden, not the one it replaces. If that load
+    // searches again when it finishes, that search does the jump and this one stops.
+    if (stale || loading) { await ensurePdf(); if (run !== find.run) return; }
+  }
   const v = view, q = normalize($('findInput').value).trim(), prev = find.cur;
   const prevView = find.view, prevPages = new Set(find.matches.map(m => m.page));
   const matches = [];
@@ -443,13 +450,14 @@ async function runFind(jump) {
     if (run !== find.run || v !== view) return;   // a newer search or a new PDF took over
     for (const m of findAll(t.text, q)) matches.push({ page: i, ...m });
   }
-  Object.assign(find, { query: q, matches, view: v, goal: null });
+  const go = find.pending;
+  Object.assign(find, { query: q, matches, view: v, goal: null, pending: null });
   const visible = (parseInt($('pageNum').value, 10) || 1) - 1;
-  find.cur = !matches.length ? -1 : jump ? Math.max(0, matches.findIndex(m => m.page >= visible)) : Math.min(Math.max(prev, 0), matches.length - 1);
+  find.cur = !matches.length ? -1 : go === 'search' ? Math.max(0, matches.findIndex(m => m.page >= visible)) : Math.min(Math.max(prev, 0), matches.length - 1);
   if (prevView === v) prevPages.forEach(i => paintFind(v, i));   // clear the old highlights
   if (v) new Set(matches.map(m => m.page)).forEach(i => paintFind(v, i));
   showFindCount();
-  if (jump && matches.length) gotoMatch(find.cur);
+  if (go && matches.length) gotoMatch(find.cur);
 }
 async function gotoMatch(n) {
   const v = find.view, total = find.matches.length; if (!v || v !== view || !total) return;
@@ -457,6 +465,7 @@ async function gotoMatch(n) {
   const m = find.matches[find.cur]; showFindCount();
   if (old && old.page !== m.page) paintFind(v, old.page);
   const goal = find.goal = { v, page: m.page };
+  find.pending = 'goto';
   try {
     await v.draw(m.page); await v.layer(m.page);
     if (v !== view || find.goal !== goal) return;   // a new PDF, or a newer jump or search took over
@@ -466,7 +475,9 @@ async function gotoMatch(n) {
     const r = e.getBoundingClientRect(), w = wrap.getBoundingClientRect();
     if (r.top < w.top + 50 || r.bottom > w.bottom - 20) wrap.scrollTop += r.top - w.top - wrap.clientHeight / 3;
     if (r.left < w.left || r.right > w.right) wrap.scrollLeft += r.left - w.left - wrap.clientWidth / 3;
-  } finally { if (find.goal === goal) find.goal = null; }
+  } finally {
+    if (find.goal === goal) { find.goal = null; if (v === view) find.pending = null; }   // else: see runFind
+  }
 }
 export async function openFind() {
   app.showPdf();
@@ -477,7 +488,7 @@ export async function openFind() {
 function closeFind() {
   $('pdfFind').hidden = true; find.run++;
   const v = find.view, pages = new Set(find.matches.map(m => m.page));
-  Object.assign(find, { query: '', matches: [], cur: -1, goal: null });
+  Object.assign(find, { query: '', matches: [], cur: -1, goal: null, pending: null });
   if (v) pages.forEach(i => paintFind(v, i));
   showFindCount();
 }

@@ -1,6 +1,6 @@
 // Optional Playwright test of a long PDF: only the pages near the view are drawn, pages far away are freed, cancelled
-// and failed pages recover, and find, page numbers, a recompile, switching to the Separate view and a compile while
-// the PDF is hidden still work. Uses a temporary project.
+// and failed pages recover, and find, page numbers, a recompile, switching to the Separate view, a compile while
+// the PDF is hidden and a search typed during a reload still work. Uses a temporary project.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -183,8 +183,45 @@ const { chromium } = require('playwright');
     await wait(() => !!document.querySelector('#pdf .page[data-page="31"] .hl.cur') &&
       document.querySelector('#pageNum').value === '31', null, 'the jump to page 31');
     assert.equal(await page.locator('#pageCount').textContent(), '31');
+
+    // A new query entered while the PDF reloads still goes to its match: the search the reload starts again for the
+    // old query does the jump instead of dropping it. The reload is slowed down to make sure the query comes first.
+    const isAt = ([n, what]) => document.querySelector('#findCount').textContent === '1 of 1' &&
+      document.querySelector('#pageNum').value === String(n) &&
+      !!document.querySelector(`#pdf .page[data-page="${n}"] .hl.cur`) && what;
+    await page.locator('#findInput').fill('Page 1 text');
+    await wait(isAt, [1, 'page 1'], 'the match on page 1');
+    await page.locator('#editorViewTab').click();
+    await page.evaluate(async () => {
+      const { app } = await import('/static/util.js');
+      app.cm.setValue(app.cm.getValue().replace('Page 30 text.', 'Page 30 text, changed.'));
+    });
+    const recompiled = page.waitForResponse(r => new URL(r.url()).pathname === '/api/compile');
+    await page.locator('#compileBtn').click();
+    assert.ok((await recompiled).ok());
+    await wait(() => !document.querySelector('#compileBtn').disabled, null, 'the compile to end');
+    await page.waitForResponse(r => new URL(r.url()).pathname === '/api/status');
+    await pause(20);
+    let slowed = 0;
+    const slowPdf = async route => { slowed++; await pause(700); await route.continue(); };
+    await page.route(u => u.pathname === '/pdf', slowPdf);
+    await page.locator('#pdfViewTab').click();
+    await page.locator('#findInput').fill('needle');
+    await page.locator('#findInput').press('Enter');
+    await wait(isAt, [25, 'page 25'], 'the jump to page 25 after the reload');
+    await page.unroute(u => u.pathname === '/pdf', slowPdf);
+    assert.equal(slowed, 1);
+
+    // A reload with the same search open leaves the view where it is.
+    await scrollTo(await pageTop(10)); await pause(300);
+    const at10 = await page.evaluate(() => document.querySelector('#pdfWrap').scrollTop);
+    await page.evaluate(async () => { const { app } = await import('/static/util.js'); await app.loadPdf(); });
+    await settled(); await pause(500);
+    assert.ok(Math.abs(await page.evaluate(() => document.querySelector('#pdfWrap').scrollTop) - at10) < 2);
+    assert.equal(await page.locator('#pageNum').inputValue(), '10');
+    assert.equal(await page.locator('#findCount').textContent(), '1 of 1');
     assert.deepEqual(errors, []);
-    console.log('long PDF: lazy drawing, freeing, cancelling, failures, find, recompile, switching view and a hidden compile work');
+    console.log('long PDF: lazy drawing, freeing, cancelling, failures, find, recompile, switching view, a hidden compile and a search during a reload work');
   } catch (error) {
     console.error(output);
     throw error;
