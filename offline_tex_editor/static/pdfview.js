@@ -117,7 +117,11 @@ export function loadPdf() {
 
 async function renderPdf(width, renderZoom) {
   pdf.rendering = true;
-  const wrap = $('pdfWrap'), keepTop = wrap.scrollTop / Math.max(1, wrap.scrollHeight);
+  // Where the view is, as a share of the PDF's height. The new PDF opens where the view is when it replaces the old
+  // one, not where it was when loading started: the view can move meanwhile (a scroll, or Find going to a match).
+  const wrap = $('pdfWrap');
+  let keepTop = wrap.scrollTop / Math.max(1, wrap.scrollHeight);
+  const where = () => $('pdfPane').hidden ? keepTop : wrap.scrollTop / Math.max(1, wrap.scrollHeight);
   try {
     const res = await fetch('/pdf?t=' + Date.now());
     if (!res.ok) { pdf.rendering = false; if (res.status === 404 && !view) $('pdfEmpty').textContent = 'No PDF yet — press Recompile.'; return; }
@@ -135,12 +139,19 @@ async function renderPdf(width, renderZoom) {
       frag.appendChild(div); els.push(div); scales.push(scale); heights.push(vp.height + 12);
     });
     const v = newView(doc, pages, els, scales, renderZoom);
-    const target = keepTop * heights.reduce((a, h) => a + h, 12);
-    let y = 12, first = 0;
-    while (first < pages.length - 1 && y + heights[first] <= target) y += heights[first++];
-    let last = first;
-    while (last < pages.length - 1 && y + heights[last] < target + wrap.clientHeight) y += heights[last++];
-    for (let i = first; i <= last; i++) await v.draw(i);
+    const total = heights.reduce((a, h) => a + h, 12);
+    let first = 0, last = 0;
+    for (let tries = 0; tries < 3; tries++) {   // the view moved while they were drawn: draw the pages now in view
+      keepTop = where();
+      const target = keepTop * total;
+      let y = 12; first = 0;
+      while (first < pages.length - 1 && y + heights[first] <= target) y += heights[first++];
+      last = first;
+      while (last < pages.length - 1 && y + heights[last] < target + wrap.clientHeight) y += heights[last++];
+      for (let i = first; i <= last; i++) await v.draw(i);
+      if (where() === keepTop) break;
+    }
+    keepTop = where();
     const old = view;
     // Resized (another view mode, a dragged splitter) or zoomed: until they are drawn again, the pages around the
     // view show their old image stretched to the new size, instead of nothing.

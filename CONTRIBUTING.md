@@ -83,8 +83,8 @@ one. It requires Playwright, Chromium, `pdflatex` and `synctex`; set `DARK_TEST_
 by default).
 
 `node tests/longpdf.browser.cjs` checks a 30-page PDF: only the pages near the view are drawn, pages far away are
-freed, the PDF is loaded once at start-up, find still reaches a page that is far away, and a compile while the
-PDF tab is hidden shows up when it is opened. It requires Playwright, Chromium and `latexmk`/`pdflatex`; set
+freed, the PDF is loaded once at start-up, find still reaches a page that is far away, a compile while the PDF
+tab is hidden shows up when it is opened, and a search or a jump to the next match during a reload is kept. It requires Playwright, Chromium and `latexmk`/`pdflatex`; set
 `LONG_TEST_PORT` to change its test port (9025 by default).
 
 The Python tests start the real server on a free port against temporary projects; `tests/test_webdav.py` also runs
