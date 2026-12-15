@@ -22,6 +22,9 @@ const KEEP = 8, KEEP_ZOOMED = 3, ZOOMED = 1.5;
 // text layer's spans. A recompile builds a new view, so work for an old one checks `v === view` and stops.
 let view = null;
 let loading = null, renderedWidth = 0, renderedZoom = zoom;
+// A new PDF (a compile, another program) arrived while the pane was hidden: it is loaded when the pane is shown
+// again, and before Find, SyncTeX or the page number use the view.
+let stale = false;
 function newView(doc, pages, els, scales, zoomLevel) {
   const v = { doc, pages, els, scales, zoom: zoomLevel, drawn: new Map(), gen: [], busy: false, tasks: [], current: -1,
               layers: new Map(), placeholders: new Set(), text: new Map(),
@@ -102,8 +105,9 @@ function pageText(v, i) {
 
 export function loadPdf() {
   const width = $('pdfWrap').clientWidth, renderZoom = zoom;
-  if ($('pdfPane').hidden || width <= 28) return Promise.resolve();
+  if ($('pdfPane').hidden || width <= 28) { stale = true; return Promise.resolve(); }
   if (loading) return loading;
+  stale = false;
   loading = renderPdf(width, renderZoom).finally(() => {
     loading = null; pdf.rendering = false;
     if (!$('pdfPane').hidden && (width !== $('pdfWrap').clientWidth || renderZoom !== zoom)) refitPdf();
@@ -205,7 +209,7 @@ $('zoomOut').onclick = () => { app.showPdf(); zoom = Math.max(0.3, zoom / 1.15);
 // While a splitter is dragged, refitPdf waits for the size to settle; a switch of view mode refits at once.
 function refitNow() {
   if (pdf.rendering) refitPdf();
-  else if (!view || $('pdfWrap').clientWidth !== renderedWidth || zoom !== renderedZoom) loadPdf();
+  else if (!view || stale || $('pdfWrap').clientWidth !== renderedWidth || zoom !== renderedZoom) loadPdf();
   else drawNear(view);
 }
 const refitPdf = debounce(refitNow, 300);
@@ -213,7 +217,7 @@ window.addEventListener('resize', refitPdf);
 new ResizeObserver(refitPdf).observe($('pdfWrap'));
 
 async function ensurePdf() {
-  if (!view || pdf.rendering || renderedWidth !== $('pdfWrap').clientWidth) await loadPdf();
+  if (!view || pdf.rendering || stale || renderedWidth !== $('pdfWrap').clientWidth) await loadPdf();
   // A tab/size change may have happened during an earlier render.
   if (view && renderedWidth !== $('pdfWrap').clientWidth) await loadPdf();
 }
@@ -251,11 +255,13 @@ function inView(v) {
 function drawNear(v) {
   if (v !== view || !v.els.length || $('pdfPane').hidden) return;   // shown again: refitPdf calls this
   const [a, b] = inView(v), keep = v.zoom > ZOOMED ? KEEP_ZOOMED : KEEP;
-  for (const i of [...v.drawn.keys()]) if (i < a - keep || i > b + keep) freePage(v, i);
-  for (const i of v.placeholders) if (i < a - keep || i > b + keep) freePage(v, i);
+  // The page Find is jumping to is far from the view until the jump scrolls there: keep it.
+  const goal = find.goal?.v === v ? find.goal.page : -1, far = i => (i < a - keep || i > b + keep) && i !== goal;
+  for (const i of [...v.drawn.keys()]) if (far(i)) freePage(v, i);
+  for (const i of v.placeholders) if (far(i)) freePage(v, i);
   textSoon(v);
   // The page being drawn scrolled away: stop, and draw the pages now in view first.
-  if (v.busy && (v.current < a - 1 || v.current > b + 1)) v.tasks[v.current]?.cancel();
+  if (v.busy && (v.current < a - 1 || v.current > b + 1) && v.current !== goal) v.tasks[v.current]?.cancel();
   if (v.busy) return;
   const order = [];
   for (let i = a; i <= b; i++) order.push(i);
@@ -393,7 +399,8 @@ $('syncBtn').onclick = syncToPdf;
 })();
 
 // ---------- find in PDF ----------
-const find = { query: '', matches: [], cur: -1, view: null, run: 0 };
+// goal: the page a jump to a match is drawing and scrolling to, kept drawn until then (see drawNear).
+const find = { query: '', matches: [], cur: -1, view: null, run: 0, goal: null };
 
 // Wrap this page's matches in highlight spans inside the text layer, after undoing the previous paint.
 function paintFind(v, i) {
@@ -425,7 +432,10 @@ function showFindCount() {
 // Search every page. jump: the query changed, so select the first match from the visible page on and scroll to
 // it; otherwise (a recompile) keep the current match number and leave the view where it is.
 async function runFind(jump) {
-  const v = view, q = normalize($('findInput').value).trim(), run = ++find.run, prev = find.cur;
+  const run = ++find.run;
+  // Search the PDF that is loading or arrived while the pane was hidden, not the one it replaces.
+  if (jump && (stale || loading)) { await ensurePdf(); if (run !== find.run) return; }
+  const v = view, q = normalize($('findInput').value).trim(), prev = find.cur;
   const prevView = find.view, prevPages = new Set(find.matches.map(m => m.page));
   const matches = [];
   if (v && q) for (let i = 0; i < v.pages.length; i++) {
@@ -433,7 +443,7 @@ async function runFind(jump) {
     if (run !== find.run || v !== view) return;   // a newer search or a new PDF took over
     for (const m of findAll(t.text, q)) matches.push({ page: i, ...m });
   }
-  Object.assign(find, { query: q, matches, view: v });
+  Object.assign(find, { query: q, matches, view: v, goal: null });
   const visible = (parseInt($('pageNum').value, 10) || 1) - 1;
   find.cur = !matches.length ? -1 : jump ? Math.max(0, matches.findIndex(m => m.page >= visible)) : Math.min(Math.max(prev, 0), matches.length - 1);
   if (prevView === v) prevPages.forEach(i => paintFind(v, i));   // clear the old highlights
@@ -446,12 +456,17 @@ async function gotoMatch(n) {
   const old = find.matches[find.cur]; find.cur = (n + total) % total;
   const m = find.matches[find.cur]; showFindCount();
   if (old && old.page !== m.page) paintFind(v, old.page);
-  await v.draw(m.page); await v.layer(m.page); if (v !== view) return;
-  paintFind(v, m.page);
-  const e = v.els[m.page].querySelector('.hl.cur'), wrap = $('pdfWrap'); if (!e) return;
-  const r = e.getBoundingClientRect(), w = wrap.getBoundingClientRect();
-  if (r.top < w.top + 50 || r.bottom > w.bottom - 20) wrap.scrollTop += r.top - w.top - wrap.clientHeight / 3;
-  if (r.left < w.left || r.right > w.right) wrap.scrollLeft += r.left - w.left - wrap.clientWidth / 3;
+  const goal = find.goal = { v, page: m.page };
+  try {
+    await v.draw(m.page); await v.layer(m.page);
+    if (v !== view || find.goal !== goal) return;   // a new PDF, or a newer jump or search took over
+    paintFind(v, m.page);
+    const e = v.els[m.page].querySelector('.hl.cur'), wrap = $('pdfWrap');
+    if (!e) { wrap.scrollTop = v.els[m.page].offsetTop - 12; return; }   // the page could not be drawn: go there anyway
+    const r = e.getBoundingClientRect(), w = wrap.getBoundingClientRect();
+    if (r.top < w.top + 50 || r.bottom > w.bottom - 20) wrap.scrollTop += r.top - w.top - wrap.clientHeight / 3;
+    if (r.left < w.left || r.right > w.right) wrap.scrollLeft += r.left - w.left - wrap.clientWidth / 3;
+  } finally { if (find.goal === goal) find.goal = null; }
 }
 export async function openFind() {
   app.showPdf();
@@ -462,7 +477,7 @@ export async function openFind() {
 function closeFind() {
   $('pdfFind').hidden = true; find.run++;
   const v = find.view, pages = new Set(find.matches.map(m => m.page));
-  Object.assign(find, { query: '', matches: [], cur: -1 });
+  Object.assign(find, { query: '', matches: [], cur: -1, goal: null });
   if (v) pages.forEach(i => paintFind(v, i));
   showFindCount();
 }

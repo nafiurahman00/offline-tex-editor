@@ -1,5 +1,6 @@
 // Optional Playwright test of a long PDF: only the pages near the view are drawn, pages far away are freed, cancelled
-// and failed pages recover, and find, page numbers, a recompile and switching to the Separate view still work. Uses a temporary project.
+// and failed pages recover, and find, page numbers, a recompile, switching to the Separate view and a compile while
+// the PDF is hidden still work. Uses a temporary project.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -109,6 +110,33 @@ const { chromium } = require('playwright');
     await wait(() => document.querySelector('#findCount').textContent === '1 of 1' &&
       !!document.querySelector('#pdf .page[data-page="25"] .hl.cur'), null, 'the match on page 25');
 
+    // Going to that match again from the top: page 25 is far from the view until the jump scrolls there, and must
+    // not be freed meanwhile when something else draws or scrolls near the top. Its drawing is held open for that.
+    await scrollTo(0);
+    await wait(() => !document.querySelector('#pdf .page[data-page="25"] canvas'), null, 'page 25 to be freed');
+    await page.evaluate(async bytes => {
+      const pdfjs = await import('/vendor/pdfjs/pdf.min.mjs');   // the module the editor uses
+      const doc = await pdfjs.getDocument({ data: new Uint8Array(bytes), isEvalSupported: false }).promise;
+      const proto = Object.getPrototypeOf(await doc.getPage(1)), render = proto.render;
+      await doc.destroy();
+      window.release25 = null;
+      proto.render = function (params) {
+        const task = render.call(this, params);
+        if (this.pageNumber !== 25) return task;
+        proto.render = render;
+        const held = new Promise(resolve => { window.release25 = resolve; }), done = task.promise;
+        Object.defineProperty(task, 'promise', { value: done.then(result => held.then(() => result)) });
+        return task;
+      };
+    }, [...fs.readFileSync(path.join(root, 'build', 'main.pdf'))]);
+    await page.locator('#findInput').press('Enter');
+    await wait(() => !!window.release25, null, 'page 25 to be drawing');
+    await scrollTo(40); await pause(300);   // the view moves, pages far from it are freed and near ones drawn
+    await page.evaluate(() => window.release25());
+    await wait(() => !!document.querySelector('#pdf .page[data-page="25"] .hl.cur') &&
+      document.querySelector('#pageNum').value === '25', null, 'the jump to page 25');
+    assert.equal(await page.locator('#findCount').textContent(), '1 of 1');
+
     // A recompile shows the new PDF at the same place, still drawing only the pages near the view.
     await page.locator('#findClose').click();
     const top = await page.evaluate(() => document.querySelector('#pdfWrap').scrollTop);
@@ -132,8 +160,31 @@ const { chromium } = require('playwright');
     for (let n = 0; n < 30; n++) { assert.equal(await blankInView(), 0); await pause(40); }
     assert.ok(await page.locator('#pdf .page').first().evaluate(e => e.getBoundingClientRect().width) > narrow * 1.5);
     await wait(() => document.querySelector('#pdf .page[data-page="25"] .textLayer span'), null, 'the text layer');
+
+    // A compile that adds a page while the Editor tab is shown: the PDF tab shows the new PDF as soon as it is
+    // opened, and Find searches it, without waiting for the next status poll (opened just after one here).
+    await page.locator('#editorViewTab').click();
+    await page.evaluate(async () => {
+      const { app } = await import('/static/util.js');
+      app.cm.setValue(app.cm.getValue().replace('\\end{document}', '\\newpage\nPage 31 has the haystack.\n\\end{document}'));
+      document.querySelector('#findInput').value = '';
+    });
+    const compiled = page.waitForResponse(r => new URL(r.url()).pathname === '/api/compile');
+    await page.locator('#compileBtn').click();
+    assert.ok((await compiled).ok());
+    await wait(() => !document.querySelector('#compileBtn').disabled, null, 'the compile to end');
+    await page.waitForResponse(r => new URL(r.url()).pathname === '/api/status');   // a poll, with the PDF hidden
+    await pause(20);
+    await page.locator('#pdfViewTab').click();
+    await page.locator('#findBtn').click();
+    await page.locator('#findInput').fill('haystack');
+    await wait(() => document.querySelector('#findCount').textContent !== '', null, 'the search');
+    assert.equal(await page.locator('#findCount').textContent(), '1 of 1');
+    await wait(() => !!document.querySelector('#pdf .page[data-page="31"] .hl.cur') &&
+      document.querySelector('#pageNum').value === '31', null, 'the jump to page 31');
+    assert.equal(await page.locator('#pageCount').textContent(), '31');
     assert.deepEqual(errors, []);
-    console.log('long PDF: lazy drawing, freeing, cancelling, failures, find, recompile and switching view work');
+    console.log('long PDF: lazy drawing, freeing, cancelling, failures, find, recompile, switching view and a hidden compile work');
   } catch (error) {
     console.error(output);
     throw error;
