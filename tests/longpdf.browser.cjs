@@ -1,5 +1,5 @@
-// Optional Playwright test of a long PDF: only the pages near the view are drawn, pages far away are freed, and
-// find, page numbers, a recompile and switching to the Separate view still work. Uses a temporary project.
+// Optional Playwright test of a long PDF: only the pages near the view are drawn, pages far away are freed, cancelled
+// and failed pages recover, and find, page numbers, a recompile and switching to the Separate view still work. Uses a temporary project.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -15,7 +15,7 @@ const { chromium } = require('playwright');
   fs.mkdirSync(path.join(root, 'build'));
   execFileSync('pdflatex', ['-interaction=nonstopmode', '-halt-on-error', '-synctex=1', '-output-directory=build', 'main.tex'],
     { cwd: root });
-  const port = process.env.LONG_TEST_PORT || '9003', url = `http://127.0.0.1:${port}`;
+  const port = process.env.LONG_TEST_PORT || '9025', url = `http://127.0.0.1:${port}`;
   const server = spawn('python3', ['-m', 'offline_tex_editor', '--root', root, '--port', port, '--no-initial-compile', '--no-ai'],
     { cwd: path.resolve(__dirname, '..'), stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '', browser;
@@ -64,6 +64,44 @@ const { chromium } = require('playwright');
     assert.ok(!pages.includes(1) && pages.length <= 12, `drawn at the end: ${pages}`);
     assert.equal(await page.locator('#pageNum').inputValue(), '30');
 
+    // Something else on a page (like a comment marker) survives the page being freed and drawn again, and a page
+    // whose drawing was cancelled because it scrolled away first is drawn when it comes back.
+    const pageTop = n => page.evaluate(n => document.querySelector(`#pdf .page[data-page="${n}"]`).offsetTop, n);
+    const hasCanvas = n => page.evaluate(n => !!document.querySelector(`#pdf .page[data-page="${n}"] canvas`), n);
+    await page.evaluate(() => document.querySelector('#pdf .page[data-page="28"]').append(
+      Object.assign(document.createElement('div'), { className: 'testOverlay' })));
+    await page.evaluate(async ([ten, twenty]) => {
+      const w = document.querySelector('#pdfWrap');
+      w.scrollTop = ten; await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      w.scrollTop = twenty;   // page 10 was being drawn, most likely
+    }, [await pageTop(10), await pageTop(20)]);
+    await pause(300);
+    assert.ok(!(await hasCanvas(28)), 'page 28 was not freed');
+    await scrollTo(await pageTop(10));
+    await wait(() => document.querySelector('#pdf .page[data-page="10"] canvas'), null, 'page 10 to be drawn again');
+    await scrollTo('end');
+    await wait(() => document.querySelector('#pdf .page[data-page="28"] canvas'), null, 'page 28 to be drawn again');
+    assert.equal(await page.locator('#pdf .page[data-page="28"] .testOverlay').count(), 1);
+
+    // A page pdf.js cannot draw says so, on the page and in the status bar, instead of staying blank; it is drawn
+    // again when it comes back into view.
+    await scrollTo(0); await pause(300);
+    await page.evaluate(() => {
+      const fill = CanvasRenderingContext2D.prototype.fillRect;
+      CanvasRenderingContext2D.prototype.fillRect = function () {
+        CanvasRenderingContext2D.prototype.fillRect = fill; throw new Error('test failure');
+      };
+    });
+    await scrollTo(await pageTop(15));
+    await wait(() => document.querySelector('#pdf .pageError')?.textContent.includes('test failure'), null, 'the error');
+    const failed = +(await page.locator('#pdf .pageError').evaluate(e => e.closest('.page').dataset.page));
+    assert.match(await page.locator('#status').textContent(), new RegExp(`page ${failed} could not be drawn: test failure`));
+    assert.ok(!(await hasCanvas(failed)));
+    await scrollTo('end'); await pause(300);
+    await scrollTo(await pageTop(failed));
+    await wait(n => document.querySelector(`#pdf .page[data-page="${n}"] canvas`), failed, 'the failed page to be drawn');
+    assert.equal(await page.locator('#pdf .pageError').count(), 0);
+
     // Find reaches a page that is not drawn yet, draws it and highlights the match.
     await scrollTo(0);
     await page.locator('#findBtn').click();
@@ -95,7 +133,7 @@ const { chromium } = require('playwright');
     assert.ok(await page.locator('#pdf .page').first().evaluate(e => e.getBoundingClientRect().width) > narrow * 1.5);
     await wait(() => document.querySelector('#pdf .page[data-page="25"] .textLayer span'), null, 'the text layer');
     assert.deepEqual(errors, []);
-    console.log('long PDF: lazy drawing, freeing, find, recompile and switching view work');
+    console.log('long PDF: lazy drawing, freeing, cancelling, failures, find, recompile and switching view work');
   } catch (error) {
     console.error(output);
     throw error;

@@ -29,8 +29,10 @@ function newView(doc, pages, els, scales, zoomLevel) {
   v.draw = i => {
     if (!v.drawn.has(i)) {
       const p = drawPage(v, i).catch(e => {
+        if (v.drawn.get(i) !== p) return;   // freed meanwhile
         // Cancelled because the page scrolled away: draw it again when it comes back.
-        if (e?.name === 'RenderingCancelledException' && v.drawn.get(i) === p) { v.drawn.delete(i); v.layers.delete(i); }
+        if (e?.name === 'RenderingCancelledException') { v.drawn.delete(i); v.layers.delete(i); return; }
+        pageFailed(v, i, e);
       });
       v.drawn.set(i, p);
     }
@@ -56,7 +58,9 @@ async function drawPage(v, i) {
   v.tasks[i] = task;
   try { await task.promise; } finally { if (v.tasks[i] === task) v.tasks[i] = null; }
   if (v.gen[i] !== gen) return;   // freed meanwhile (scrolled far away)
-  v.els[i].replaceChildren(c, ...v.els[i].querySelectorAll('.mark'));   // also drops a placeholder
+  // Only the image changes: whatever else is on the page (the SyncTeX flash, comment markers) stays.
+  v.els[i].querySelectorAll('canvas, .pageError').forEach(e => e.remove());   // also a placeholder
+  v.els[i].prepend(c);
   v.placeholders.delete(i);
   textSoon(v);
 }
@@ -66,7 +70,8 @@ async function drawPage(v, i) {
 // page, and nobody selects text in the middle of a scroll.
 async function addText(v, i, drawing) {
   await drawing;
-  if (v.drawn.get(i) !== drawing) return;   // cancelled or freed
+  // cancelled, freed, or not drawn at all
+  if (v.drawn.get(i) !== drawing || !v.els[i].querySelector('canvas')) return;
   const gen = v.gen[i], scale = v.scales[i], vp = v.pages[i].getViewport({ scale });
   const t = await pageText(v, i), tl = el('div', { className: 'textLayer' });
   tl.style.setProperty('--scale-factor', scale);
@@ -265,10 +270,20 @@ function drawNear(v) {
   v.busy = true; v.current = next;
   v.draw(next).finally(() => { v.busy = false; v.current = -1; drawNear(v); });
 }
+// A page pdf.js could not draw says so instead of staying blank. It is tried again when it comes back into view
+// after being freed, and with the next PDF or size.
+function pageFailed(v, i, e) {
+  const why = e?.message || String(e);
+  console.error(`PDF page ${i + 1} could not be drawn`, e);
+  v.els[i].querySelectorAll('canvas, .pageError').forEach(x => x.remove());   // a stale placeholder too
+  v.placeholders.delete(i);
+  v.els[i].append(el('div', { className: 'pageError' }, `This page could not be drawn: ${why}`));
+  if (v === view || !view) setStatus(`PDF page ${i + 1} could not be drawn: ${why}`, 'err');
+}
 function freePage(v, i) {
   v.drawn.delete(i); v.layers.delete(i); v.placeholders.delete(i); v.gen[i] = (v.gen[i] || 0) + 1;
   v.tasks[i]?.cancel();
-  v.els[i].querySelectorAll('canvas, .textLayer').forEach(e => e.remove());
+  v.els[i].querySelectorAll('canvas, .textLayer, .pageError').forEach(e => e.remove());
   v.textDivs[i] = undefined; v.painted[i] = [];
 }
 $('pageNum').addEventListener('keydown', async ev => {
