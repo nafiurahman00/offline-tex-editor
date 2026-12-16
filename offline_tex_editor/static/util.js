@@ -32,9 +32,14 @@ export const store = {
 // Per-project settings: every project is served from the same origin, so key them by the project root.
 export const pkey = k => `${k}@${project.root}`;
 
-export async function api(url, opts) {
+// The name edits are recorded under in the project's history (History panel). Sent with every request; without it
+// the server uses git's user.name. URI-encoded, as a header holds only Latin-1.
+export const author = { name: store.get('authorName', '') };
+
+export async function api(url, opts = {}) {
   try {
-    const r = await fetch(url, opts);
+    const headers = author.name ? { ...opts.headers, 'X-Author': encodeURIComponent(author.name) } : opts.headers;
+    const r = await fetch(url, { ...opts, headers });
     const j = await r.json().catch(() => ({}));
     return { ...j, ok: r.ok, status: r.status };   // the HTTP outcome wins over any "ok" in the reply
   } catch (e) {

@@ -223,6 +223,25 @@ TeX installation, so reports are welcome.
   hyphenation. PDF text can be selected and copied
 - SyncTeX: double-click the PDF to jump to the source, or press Ctrl/Cmd+J to find the cursor in the PDF
 
+**History**
+- Every version of the project's text files is kept as you work: each save, a replace in all files, new, renamed and
+  deleted files, restores, what a WebDAV sync or a git pull brought in, and changes made by other programs. Saves a
+  few minutes apart by the same person are one entry. The clock icon in the sidebar lists them, newest first, with
+  who made each change and when
+- Click an entry to see its changes over the editor, or Shift+click a second one to see everything between the two:
+  added text is highlighted and deleted text struck through, in the colour of the person who made it. Hover over a
+  change to see who made it and when; buttons jump to the next change above or below
+- **Restore this version** puts a file back as it was shown (your current version stays in the history, so a restore
+  can be undone too), and a deleted file can be brought back from the entry that deleted it. The ⋮ menu of an entry
+  restores every file to that version (files made since then go to `build/.editor-trash/`; the main document is
+  never deleted), compares it with now, and labels it, for example "Submitted to the journal"; the Labels tab lists
+  only labelled versions
+- Your edits are signed with the name you set in the History panel, else your git `user.name` (or your login
+  name). What a git pull brings in is signed by the authors of its commits; WebDAV syncs and changes made by other
+  programs are marked as such
+- It is kept on your computer in `build/.editor-history/` (text files up to 4 MB), compressed, each version once,
+  and never uploaded or committed. Deleting `build/` deletes it
+
 **Git and GitHub**
 - **Sync** in one click: pull, then push. When your branch and GitHub both have new commits, choose to rebase or
   merge. Separate Pull, Push and Fetch buttons are there too, and the panel fetches in the background, so it shows
