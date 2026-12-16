@@ -1,5 +1,6 @@
 // The ⚙ popover: main document, engine, compile only one chapter, draft mode, spell check, word count, shortcuts.
 import { $, el, app, state, project, api, post, setStatus, store } from './util.js';
+import { onQuit, quitEditor } from './quit.js';
 
 const SOURCES = {
   default: 'the default. To use XeLaTeX or LuaLaTeX, put "% !TEX program = xelatex" (or lualatex) on the first line of the main file.',
@@ -70,3 +71,27 @@ $('toolsBtn').onclick = () => $('tools').hidden ? openTools() : closeTools();
 document.addEventListener('mousedown', e => { if (!$('tools').hidden && !$('tools').contains(e.target) && e.target !== $('toolsBtn')) closeTools(); });
 
 Object.assign(app, { refreshSettings, openTools, closeTools });
+
+// Quit saves every open file, here and in the editor's other tabs; a file that cannot be saved keeps the editor running.
+onQuit({
+  unsaved: () => app.unsaved(),
+  async save() {
+    const files = app.unsaved();
+    if (!files.length) return true;
+    // Another tab may have opened another project since: these files must not be written into that one.
+    const now = await api('/api/project/status');
+    if (!now.ok) return 'the editor server did not answer';
+    const name = project.root.split(/[\\/]/).filter(Boolean).pop() || 'this project';
+    if (now.root !== project.root) {
+      setStatus(`${files.join(', ')} not saved: ${name} is no longer the project open in the editor`, 'err');
+      return `${files.join(', ')} of ${name} could not be saved, since another project is open now`;
+    }
+    return (await app.saveAll()) || `${app.unsaved().join(', ') || files.join(', ')} could not be saved`;
+  },
+  hold: on => app.cm.setOption('readOnly', on),
+});
+$('quitBtn').onclick = async () => {
+  closeTools();
+  const why = await quitEditor();
+  if (why) setStatus(`The editor is still running: ${why}. Save, then quit again.`, 'err');
+};

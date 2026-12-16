@@ -6,6 +6,7 @@
   <title>Welcome · Offline TeX Editor</title>
   <link rel="icon" href="/static/brand.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/welcome.css">
+  <link rel="stylesheet" href="/static/quit.css">
 </head>
 <body>
   <svg aria-hidden="true" class="iconLibrary" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -48,7 +49,7 @@
     </aside>
 
     <main class="overview">
-      <header class="overviewTop"><span>Welcome to your workspace</span><span class="localBadge"><span class="localDot"></span> Runs locally</span></header>
+      <header class="overviewTop"><span>Welcome to your workspace</span><span class="topRight"><span class="localBadge"><span class="localDot"></span> Runs locally</span><button type="button" id="quitBtn" class="quitButton" title="Save the files open in the editor's tabs and stop it (it runs on this computer until you quit)">Quit</button></span></header>
       <div class="overviewContent">
         <section class="brandBanner" aria-labelledby="bannerTitle">
           <div class="bannerMark"><img src="/static/brand.svg" width="62" height="62" alt=""></div>

@@ -61,6 +61,12 @@ set `DOWNLOAD_TEST_PORT` to change its test port (8991 by default).
 With the optional companion installed or in a neighboring checkout, set `DOWNLOAD_TEST_GRAMMAR=1` to check
 grammar suggestions and downloads together.
 
+`node tests/launch.browser.cjs` checks **Quit** on the start page and in the editor, with the editor open in several
+tabs: every tab's unsaved files are saved first (a slow save is waited for, and no tab takes edits meanwhile), a file
+that cannot be saved in another tab, or that belongs to a project which is no longer open, keeps the editor running,
+and every tab shows that it has stopped. It requires Playwright and Chromium; set `LAUNCH_TEST_PORT` to change its
+first port (9021 by default; it uses the next two too).
+
 `node tests/submitcheck.browser.cjs` checks the Download panel's checks before submitting on a document with an
 undefined reference and citation, a wide line, a TODO, an author in the PDF properties, acknowledgements, a
 self-citation and a GitHub link: each is listed and opens its line, page-limit and double-blind findings are marked
