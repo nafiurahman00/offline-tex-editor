@@ -153,14 +153,19 @@ class FindingTeX(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def tools(self, folder, names=('latexmk', 'pdflatex', 'synctex')):
+        """TeX's programs, named as on this computer: shutil.which only finds programs with .exe on Windows."""
+        for name in names:
+            executable(folder / launcher.exe(name))
+        return folder
+
     def test_added_when_not_on_the_path(self):
-        tex = self.base / 'texlive/2026/bin/x86_64-linux'
-        for tool in ('latexmk', 'pdflatex', 'synctex'):
-            executable(tex / tool)
+        tex = self.tools(self.base / 'texlive/2026/bin/x86_64-linux')
         env = {'PATH': str(self.empty)}
-        self.assertEqual(launcher.add_tex_to_path('linux', env, [str(self.base / 'nothing'), str(tex)]), [str(tex)])
-        self.assertEqual(env['PATH'], f'{tex}:{self.empty}')
-        self.assertEqual(launcher.add_tex_to_path('linux', env, [str(tex)]), [])   # found now: nothing to add
+        with patch.object(launcher, 'registry_path', return_value=[]):
+            self.assertEqual(launcher.add_tex_to_path(None, env, [str(self.base / 'nothing'), str(tex)]), [str(tex)])
+            self.assertEqual(env['PATH'], f'{tex}{os.pathsep}{self.empty}')
+            self.assertEqual(launcher.add_tex_to_path(None, env, [str(tex)]), [])   # found now: nothing to add
 
     def test_windows_perl_for_miktex(self):
         miktex, perl = self.base / 'MiKTeX/miktex/bin/x64', self.base / 'Strawberry/perl/bin'
@@ -171,18 +176,15 @@ class FindingTeX(unittest.TestCase):
         self.assertEqual(env['PATH'], f'{perl};{miktex};{self.empty}')
 
     def test_status(self):
-        env = {'PATH': str(self.empty)}
-        with patch.object(launcher, 'tex_folders', return_value=[]):
-            self.assertEqual(launcher.tex_status('linux', env),
-                             {'system': 'linux', 'ready': False, 'missing': ['latexmk', 'pdflatex', 'synctex']})
-            tex = self.base / 'MiKTeX' / 'bin'
-            for tool in ('latexmk', 'pdflatex', 'synctex'):
-                executable(tex / tool)
-            env = {'PATH': str(tex)}
-            self.assertEqual(launcher.tex_status('darwin', env), {'system': 'macos', 'ready': True, 'missing': []})
-            self.assertEqual(launcher.tex_status('linux', env)['ready'], True)
+        env, kind = {'PATH': str(self.empty)}, launcher.system()
+        with patch.object(launcher, 'tex_folders', return_value=[]), patch.object(launcher, 'registry_path', return_value=[]):
+            self.assertEqual(launcher.tex_status(None, env),
+                             {'system': kind, 'ready': False, 'missing': ['latexmk', 'pdflatex', 'synctex']})
+            env = {'PATH': str(self.tools(self.base / 'TeX Live' / 'bin'))}
+            self.assertEqual(launcher.tex_status(None, env), {'system': kind, 'ready': True, 'missing': []})
 
     def test_usual_places(self):
+        self.assertEqual([launcher.system(p) for p in ('win32', 'darwin', 'linux')], ['windows', 'macos', 'linux'])
         folders = launcher.tex_folders('darwin', {}, Path('/Users/a'))
         self.assertEqual(folders[0], '/Library/TeX/texbin')
         folders = launcher.tex_folders('win32', {'LOCALAPPDATA': 'C:\\Users\\a\\AppData\\Local'}, Path('C:/Users/a'))
