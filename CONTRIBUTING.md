@@ -61,8 +61,10 @@ set `DOWNLOAD_TEST_PORT` to change its test port (8991 by default).
 With the optional companion installed or in a neighboring checkout, set `DOWNLOAD_TEST_GRAMMAR=1` to check
 grammar suggestions and downloads together.
 
-`node tests/launch.browser.cjs` checks **Quit** on the start page and in the editor, with the editor open in several
-tabs: every tab's unsaved files are saved first (a slow save is waited for, and no tab takes edits meanwhile), a file
+`node tests/launch.browser.cjs` checks using the editor without a terminal: the card that explains how to install TeX
+when it is missing (and **Check again** finding it), the ⚙ menu's switches for shell escape and grammar checking (the
+grammar part only when the checker is installed or checked out next to the editor), and **Quit** on the start page
+and in the editor, with the editor open in several tabs: every tab's unsaved files are saved first (a slow save is waited for, and no tab takes edits meanwhile), a file
 that cannot be saved in another tab, or that belongs to a project which is no longer open, keeps the editor running,
 and every tab shows that it has stopped. It requires Playwright and Chromium; set `LAUNCH_TEST_PORT` to change its
 first port (9021 by default; it uses the next two too).

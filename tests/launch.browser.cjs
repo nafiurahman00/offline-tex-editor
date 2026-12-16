@@ -1,6 +1,7 @@
-// Optional Playwright test of Quit, on the start page and in the editor, with the editor open in several tabs: every
-// tab's unsaved files are saved first, a file that cannot be saved keeps the editor running, and every tab says when
-// it has stopped. All edits use temporary folders.
+// Optional Playwright test of using the editor without a terminal: the card that helps install TeX, the settings
+// switches for shell escape and grammar checking, and Quit, on the start page and in the editor, with the editor open
+// in several tabs: every tab's unsaved files are saved first, a file that cannot be saved keeps the editor running,
+// and every tab says when it has stopped. All edits use temporary folders.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -23,10 +24,10 @@ const within = (promise, ms, what) => Promise.race([promise, pause(ms).then(() =
   const errors = [], servers = [];
   let browser, context;
 
-  async function start(at, args) {
+  async function start(at, args, extra = {}) {
     const url = `http://127.0.0.1:${at}`;
     const server = spawn(python, ['-m', 'offline_tex_editor', '--port', String(at), '--no-initial-compile', '--no-ai', ...args],
-      { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'] });
+      { cwd: repo, env: { ...env, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
     server.stdout.on('data', data => { output += data; }); server.stderr.on('data', data => { output += data; });
     const s = { url, server, output: () => output, running: true };
@@ -66,9 +67,30 @@ const within = (promise, ms, what) => Promise.race([promise, pause(ms).then(() =
       ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) });
     context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 
-    // The start page alone: Quit stops the server, and the page says so.
-    const bare = await start(port, []);
+    // No TeX on this computer (an empty PATH, and a home with none in it): the start page explains how to get it.
+    const nothing = path.join(tmp, 'empty');
+    fs.mkdirSync(nothing);
+    const bare = await start(port, [], { PATH: nothing });
     let page = await open(bare.url);
+    const card = page.locator('#texSetup');
+    await card.waitFor({ state: 'visible' });
+    const text = await card.innerText();
+    assert.match(text, /Install TeX to compile your documents/);
+    assert.match(text, /missing: latexmk, pdflatex, synctex/);
+    assert.match(text, process.platform === 'darwin' ? /MacTeX/ : process.platform === 'win32' ? /MiKTeX/ : /sudo apt install/);
+    await card.locator('button', { hasText: 'Check again' }).click();
+    await page.waitForFunction(() => /Still not found/.test(document.querySelector('#texSetup').innerText));
+    if (process.platform === 'linux') {
+      // TeX installed meanwhile, in one of its usual places (not on the PATH): Check again finds it
+      const bin = path.join(home, '.TinyTeX', 'bin', 'x86_64-linux');
+      fs.mkdirSync(bin, { recursive: true });
+      for (const tool of ['latexmk', 'pdflatex', 'synctex']) fs.writeFileSync(path.join(bin, tool), '#!/bin/sh\n', { mode: 0o755 });
+      await card.locator('button', { hasText: 'Check again' }).click();
+      await page.waitForFunction(() => /TeX is installed/.test(document.querySelector('#texSetup').innerText));
+      fs.rmSync(path.join(home, '.TinyTeX'), { recursive: true });
+    }
+
+    // The start page alone: Quit stops the server, and the page says so.
     await page.locator('#quitBtn').click();
     await stopped(page);
     assert.match(await page.locator('body').innerText(), /Offline TeX Editor has stopped[\s\S]*You can close this tab/);
@@ -81,7 +103,49 @@ const within = (promise, ms, what) => Promise.race([promise, pause(ms).then(() =
     fs.cpSync(path.join(repo, 'example'), root, { recursive: true });
     const main = path.join(root, 'main.tex'), intro = path.join(root, 'sections', 'introduction.tex');
     const server = await start(port + 1, ['--root', root]);
-    const first = await editor(server.url), second = await editor(server.url), welcome = await open(server.url + '/welcome');
+    const first = await editor(server.url);
+    await pause(500);
+    assert.ok(await first.locator('#texSetup').isHidden(), 'no TeX card: TeX is installed');
+
+    // Shell escape for this project, after a warning; cancelling it leaves it off.
+    const prefs = () => JSON.parse(fs.readFileSync(path.join(env.XDG_DATA_HOME, 'offline-tex-editor', 'preferences.json'), 'utf8'));
+    await first.locator('#toolsBtn').click();
+    await first.locator('#shellNote').filter({ hasText: 'Only for projects you trust' }).waitFor();
+    first.once('dialog', dialog => dialog.dismiss());
+    await first.locator('#shellChk').check({ force: true }).catch(() => {});
+    await pause(300);
+    assert.equal(await first.locator('#shellChk').isChecked(), false);
+    first.once('dialog', dialog => { assert.match(dialog.message(), /run any program/); dialog.accept(); });
+    await first.locator('#shellChk').check();
+    await first.locator('#shellNote').filter({ hasText: 'This project can run programs' }).waitFor();
+    assert.deepEqual(prefs().shell_escape_projects, [fs.realpathSync(root)]);
+    await first.locator('#shellChk').uncheck();
+    await first.locator('#shellNote').filter({ hasText: 'Only for projects you trust' }).waitFor();
+    assert.deepEqual(prefs().shell_escape_projects, []);
+
+    // Grammar checking, when the checker is installed (or checked out next to the editor): on without a restart,
+    // and the Grammar panel after a reload; then off again.
+    const grammar = (await (await fetch(server.url + '/api/settings')).json()).grammar;
+    if (grammar.available) {
+      await first.locator('#grammarChk').check();
+      await first.locator('#grammarNote').filter({ hasText: 'Reload the page to show the Grammar panel' }).waitFor();
+      assert.equal(prefs().grammar, true);
+      await Promise.all([first.waitForNavigation(), first.locator('#grammarNote button').click()]);
+      await first.waitForFunction(async () => (await import('/static/util.js')).state.current === 'main.tex');
+      await first.locator('#grammarTab').waitFor();
+      await first.locator('#auto').uncheck();
+      await first.locator('#toolsBtn').click();
+      await first.locator('#grammarNote').filter({ hasText: 'Suggestions are in the Grammar panel' }).waitFor();
+      await first.locator('#grammarChk').uncheck();
+      await first.locator('#grammarNote').filter({ hasText: 'Reload the page to remove the Grammar panel' }).waitFor();
+      assert.equal(prefs().grammar, false);
+    } else {
+      assert.ok(await first.locator('#grammarChk').isDisabled());
+      assert.match(await first.locator('#grammarNote').innerText(), /README/);
+    }
+    await first.locator('#toolsBtn').click();
+
+    const second = await editor(server.url), welcome = await open(server.url + '/welcome');
 
     // A file of the second tab cannot be saved (it changed on disk meanwhile): Quit in the first tab saves the first
     // tab's own file, then stops there, and both tabs take edits again.

@@ -1,5 +1,6 @@
-"""Tests for starting the editor without a terminal (offline_tex_editor/launcher.py, --shortcut, --reuse, the log file
-and Quit). Standard library only:
+"""Tests for starting the editor without a terminal (offline_tex_editor/launcher.py, --shortcut, --reuse, the log file,
+Quit, finding TeX and the setup card's status, and the settings switches for grammar checking and shell escape).
+Standard library only:
 
     python3 -m unittest discover -s tests -v
 """
@@ -21,7 +22,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from offline_tex_editor import launcher, server  # noqa: E402
+from offline_tex_editor import grammar, launcher, server  # noqa: E402
 from test_server import ServerCase  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
@@ -142,6 +143,52 @@ class Shortcuts(unittest.TestCase):
         self.assertIn('PowerShell is needed', str(e.exception))
 
 
+class FindingTeX(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+        self.empty = self.base / 'empty'
+        self.empty.mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_added_when_not_on_the_path(self):
+        tex = self.base / 'texlive/2026/bin/x86_64-linux'
+        for tool in ('latexmk', 'pdflatex', 'synctex'):
+            executable(tex / tool)
+        env = {'PATH': str(self.empty)}
+        self.assertEqual(launcher.add_tex_to_path('linux', env, [str(self.base / 'nothing'), str(tex)]), [str(tex)])
+        self.assertEqual(env['PATH'], f'{tex}:{self.empty}')
+        self.assertEqual(launcher.add_tex_to_path('linux', env, [str(tex)]), [])   # found now: nothing to add
+
+    def test_windows_perl_for_miktex(self):
+        miktex, perl = self.base / 'MiKTeX/miktex/bin/x64', self.base / 'Strawberry/perl/bin'
+        executable(miktex / 'latexmk.exe')
+        executable(perl / 'perl.exe')
+        env = {'PATH': str(self.empty)}
+        self.assertEqual(launcher.add_tex_to_path('win32', env, [str(miktex), str(perl)]), [str(miktex), str(perl)])
+        self.assertEqual(env['PATH'], f'{perl};{miktex};{self.empty}')
+
+    def test_status(self):
+        env = {'PATH': str(self.empty)}
+        with patch.object(launcher, 'tex_folders', return_value=[]):
+            self.assertEqual(launcher.tex_status('linux', env),
+                             {'system': 'linux', 'ready': False, 'missing': ['latexmk', 'pdflatex', 'synctex']})
+            tex = self.base / 'MiKTeX' / 'bin'
+            for tool in ('latexmk', 'pdflatex', 'synctex'):
+                executable(tex / tool)
+            env = {'PATH': str(tex)}
+            self.assertEqual(launcher.tex_status('darwin', env), {'system': 'macos', 'ready': True, 'missing': []})
+            self.assertEqual(launcher.tex_status('linux', env)['ready'], True)
+
+    def test_usual_places(self):
+        folders = launcher.tex_folders('darwin', {}, Path('/Users/a'))
+        self.assertEqual(folders[0], '/Library/TeX/texbin')
+        folders = launcher.tex_folders('win32', {'LOCALAPPDATA': 'C:\\Users\\a\\AppData\\Local'}, Path('C:/Users/a'))
+        self.assertIn(os.path.join('C:\\Users\\a\\AppData\\Local', 'Programs', 'MiKTeX', 'miktex', 'bin', 'x64'), folders)
+
+
 class Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -253,6 +300,12 @@ class LogFile(unittest.TestCase):
 
 
 class Endpoints(ServerCase):
+    def test_setup_status_without_a_project(self):
+        with patch.object(server, 'ROOT', None):
+            code, data, _ = self.get('/api/app/setup')
+        self.assertEqual(code, 200)
+        self.assertEqual(set(data), {'system', 'ready', 'missing'})
+
     def test_quit(self):
         self.assertEqual(self.request('POST', '/api/app/quit', body='{}', headers={'Content-Type': 'text/plain'})[0], 403)
         self.assertEqual(self.post('/api/app/quit', headers={'Origin': 'https://other.test'})[0], 403)
@@ -268,6 +321,138 @@ class Endpoints(ServerCase):
             time.sleep(0.1)
         else:
             self.fail('the server is still answering')
+
+
+class Preferences(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        patcher = patch.object(launcher, 'data_home', return_value=Path(self.tmp.name) / 'data')
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_saved_and_merged(self):
+        self.assertEqual(launcher.load_preferences(), {})
+        launcher.save_preferences(grammar=True)
+        launcher.save_preferences(other=1)
+        self.assertEqual(launcher.load_preferences(), {'grammar': True, 'other': 1})
+
+    def test_a_damaged_file_is_ignored(self):
+        for text in ('{not json', '[1, 2]', '{"shell_escape_projects": "/"}'):
+            launcher.preferences_file().parent.mkdir(parents=True, exist_ok=True)
+            launcher.preferences_file().write_text(text)
+            self.assertFalse(launcher.shell_escape_allowed('/'))
+
+    def test_shell_escape_per_project(self):
+        a, b = Path(self.tmp.name) / 'a', Path(self.tmp.name) / 'b'
+        launcher.allow_shell_escape(a, True)
+        launcher.allow_shell_escape(a, True)
+        self.assertTrue(launcher.shell_escape_allowed(a))
+        self.assertFalse(launcher.shell_escape_allowed(b))
+        self.assertEqual(launcher.shell_escape_projects(), [str(a.resolve())])
+        launcher.allow_shell_escape(a, False)
+        self.assertFalse(launcher.shell_escape_allowed(a))
+
+
+class Switches(ServerCase):
+    """The settings menu's switches for what used to need --shell-escape and --grammar."""
+
+    def setUp(self):
+        self.data = tempfile.TemporaryDirectory()
+        patcher = patch.object(launcher, 'data_home', return_value=Path(self.data.name))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.data.cleanup)
+        self.addCleanup(grammar.stop)
+        super().setUp()
+
+    def test_shell_escape_for_this_project_only(self):
+        self.assertFalse(self.get('/api/settings')[1]['shell_escape'])
+        self.assertNotIn('-shell-escape', server.latexmk_cmd('pdflatex'))
+        code, data, _ = self.post('/api/settings', {'shell_escape': True})
+        self.assertEqual((code, data['shell_escape'], data['shell_escape_forced']), (200, True, False))
+        self.assertIn('-shell-escape', server.latexmk_cmd('pdflatex'))
+        # Kept outside the project, so a shared project cannot turn it on for the next person.
+        self.assertEqual(launcher.shell_escape_projects(), [str(self.root)])
+        self.assertFalse(any('preferences' in p.name for p in self.root.rglob('*')))
+        server.configure(self.root, self.main)   # opened again later
+        self.assertTrue(server.SHELL_ESCAPE)
+        other = Path(self.tmp.name) / 'other'
+        shutil.copytree(self.root, other)
+        server.configure(other, self.main)
+        self.assertFalse(server.SHELL_ESCAPE)
+        server.configure(self.root, self.main)
+        self.assertFalse(self.post('/api/settings', {'shell_escape': False})[1]['shell_escape'])
+        self.assertEqual(launcher.shell_escape_projects(), [])
+
+    def test_shell_escape_from_the_command_line_stays_on(self):
+        server.configure(self.root, self.main, shell_escape=True)
+        self.assertTrue(self.get('/api/settings')[1]['shell_escape_forced'])
+        code, data, _ = self.post('/api/settings', {'shell_escape': False})
+        self.assertEqual(code, 400)
+        self.assertIn('--shell-escape', data['error'])
+        self.assertTrue(server.SHELL_ESCAPE)
+
+    def test_switches_refuse_other_sites(self):
+        code, _, _ = self.post('/api/settings', {'shell_escape': True}, headers={'Origin': 'https://other.test'})
+        self.assertEqual(code, 403)
+        self.assertFalse(server.SHELL_ESCAPE)
+
+    def test_grammar_without_the_checker(self):
+        with patch.object(grammar, 'available', return_value=False):
+            status = self.get('/api/settings')[1]['grammar']
+            self.assertEqual(status, {'on': False, 'available': False, 'forced': False})
+            code, data, _ = self.post('/api/settings', {'grammar': True})
+        self.assertEqual(code, 400)
+        self.assertIn('README', data['error'])
+        self.assertEqual(launcher.load_preferences(), {})
+
+    def test_grammar_on_and_off_without_a_restart(self):
+        if not grammar.available():
+            self.skipTest('the grammar checker is not installed or checked out next to the editor')
+        def page():
+            return self.get('/')[1].decode()
+
+        self.assertNotIn('grammarTab', page())
+        code, data, _ = self.post('/api/settings', {'grammar': True})
+        self.assertEqual((code, data['grammar']['on']), (200, True))
+        self.assertIn('grammarTab', page())
+        code, data, _ = self.post('/api/grammar/check', {'text': 'They is ready.'})
+        self.assertEqual(code, 200)
+        self.assertTrue(data['diagnostics'])
+        self.assertEqual(launcher.load_preferences(), {'grammar': True})
+        code, data, _ = self.post('/api/settings', {'grammar': False})
+        self.assertEqual((code, data['grammar']['on']), (200, False))
+        self.assertNotIn('grammarTab', page())
+        self.assertEqual(self.post('/api/grammar/check', {'text': 'They is ready.'})[0], 404)
+        self.assertEqual(launcher.load_preferences(), {'grammar': False})
+
+    def test_grammar_from_the_command_line_stays_on(self):
+        with patch.dict(grammar.live, {'forced': True}):
+            code, data, _ = self.post('/api/settings', {'grammar': False})
+        self.assertEqual(code, 400)
+        self.assertIn('--grammar', data['error'])
+
+
+class GrammarAtStart(unittest.TestCase):
+    def test_remembered_switch_turns_it_on(self):
+        seen = []
+        with patch.object(launcher, 'load_preferences', return_value={'grammar': True}), \
+                patch.object(grammar, 'available', return_value=True), \
+                patch.object(grammar, 'turn_on', side_effect=lambda forced: seen.append(forced)), \
+                patch.object(server, 'run_editor') as run:
+            server.main(['--no-initial-compile'])
+        self.assertEqual(seen, [False])
+        run.assert_called_once()
+
+    def test_remembered_switch_without_the_checker_only_warns(self):
+        out = io.StringIO()
+        with patch.object(launcher, 'load_preferences', return_value={'grammar': True}), \
+                patch.object(grammar, 'available', return_value=False), \
+                patch.object(server, 'run_editor') as run, patch.object(sys, 'stdout', out):
+            server.main(['--no-initial-compile'])
+        run.assert_called_once()
+        self.assertIn('grammar checker is not installed', out.getvalue())
 
 
 if __name__ == '__main__':

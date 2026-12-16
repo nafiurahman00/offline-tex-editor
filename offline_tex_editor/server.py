@@ -33,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, quote, urlparse, urlsplit
 
-from . import __version__, ai, gitapi, github, latexlog, launcher, project, webdav
+from . import __version__, ai, gitapi, github, grammar, latexlog, launcher, project, webdav
 
 HERE = Path(__file__).resolve().parent
 STATIC = {'static': HERE / 'static', 'vendor': HERE / 'vendor'}
@@ -56,6 +56,7 @@ MAIN = 'main.tex'
 JOB = 'main'
 ENGINE = 'auto'
 SHELL_ESCAPE = False
+SHELL_ESCAPE_FORCED = False   # --shell-escape: on for every project, so the switch cannot turn it off
 TIMEOUT = 600
 ALLOWED_HOSTS = {'localhost', '127.0.0.1', '::1'}
 ANY_HOST = False
@@ -101,7 +102,7 @@ reset_compile_state()
 def configure(root, main=None, jobname=None, host='127.0.0.1', engine='auto', shell_escape=False, timeout=600,
               ai_enabled=True, ai_config=None):
     """Set the project and options. Called by main() and by the tests. Raises ValueError for a bad --root/--main."""
-    global ROOT, MAIN, JOB, ENGINE, SHELL_ESCAPE, TIMEOUT, ALLOWED_HOSTS, ANY_HOST, ai_manager
+    global ROOT, MAIN, JOB, ENGINE, SHELL_ESCAPE, SHELL_ESCAPE_FORCED, TIMEOUT, ALLOWED_HOSTS, ANY_HOST, ai_manager
     new_root = Path(root).expanduser().resolve()
     if not new_root.is_dir():
         raise ValueError(f'{root} is not a directory')
@@ -110,7 +111,8 @@ def configure(root, main=None, jobname=None, host='127.0.0.1', engine='auto', sh
     ai_manager.cancel()
     ai_manager = ai.Manager(ai_enabled, ai_config)
     ROOT, MAIN, JOB = new_root, new_main, new_job
-    ENGINE, SHELL_ESCAPE, TIMEOUT = engine, shell_escape, timeout
+    ENGINE, SHELL_ESCAPE_FORCED, TIMEOUT = engine, shell_escape, timeout
+    SHELL_ESCAPE = shell_escape or launcher.shell_escape_allowed(new_root)
     ALLOWED_HOSTS = {'localhost', '127.0.0.1', '::1', host.lower().strip('[]')}
     ANY_HOST = host in WILDCARD_HOSTS
     settings.update(draft=False, only=None)
@@ -357,7 +359,8 @@ def settings_view():
     engine, source = effective_engine()
     entries, includes = project.outline(ROOT, MAIN)
     return {'main': MAIN, 'job': JOB, 'draft': settings['draft'], 'only': settings['only'], 'engine': engine,
-            'engine_source': source, 'shell_escape': SHELL_ESCAPE, 'timeout': TIMEOUT,
+            'engine_source': source, 'shell_escape': SHELL_ESCAPE, 'shell_escape_forced': SHELL_ESCAPE_FORCED,
+            'grammar': grammar.status(), 'timeout': TIMEOUT,
             'roots': project.find_roots(ROOT, list_files()), 'includes': includes,
             'tools': {t: shutil.which(t) is not None for t in ('latexmk', 'synctex', 'texcount', 'git', 'biber', 'latexdiff')}}
 
@@ -382,7 +385,37 @@ def update_settings(b):
         if only is not None and only not in project.outline(ROOT, MAIN)[1]:
             raise UserError(f'{only} is not \\include\'d by {MAIN}')
         settings['only'] = only
+    if 'shell_escape' in b:
+        set_shell_escape(bool(b['shell_escape']))
+    if 'grammar' in b:
+        set_grammar(bool(b['grammar']))
     return settings_view()
+
+
+def set_shell_escape(on):
+    """Allow or forbid shell escape for this project; remembered in the user data folder, never in the project."""
+    global SHELL_ESCAPE
+    if SHELL_ESCAPE_FORCED and not on:
+        raise UserError('Shell escape was turned on for every project with --shell-escape when the editor was started')
+    try:
+        launcher.allow_shell_escape(ROOT, on)
+    except OSError as e:
+        raise UserError(f'could not save the setting: {e.strerror or e}')
+    SHELL_ESCAPE = on or SHELL_ESCAPE_FORCED
+
+
+def set_grammar(on):
+    if on and not grammar.available():
+        raise UserError('The grammar checker is not installed: see "Grammar checker" in the README')
+    try:
+        grammar.turn_on() if on else grammar.turn_off()
+    except ValueError as e:
+        raise UserError(str(e))
+    try:
+        launcher.save_preferences(grammar=on)
+    except OSError as e:
+        raise UserError(f'Grammar checking is {"on" if on else "off"} until you quit, but the setting could not be '
+                        f'saved: {e.strerror or e}')
 
 
 # ---------- changes between compiles ----------
@@ -1220,6 +1253,7 @@ PROJECT_POST_ROUTES = {
 
 GET_ROUTES = {
     '/api/project/status': lambda q: active_project(),
+    '/api/app/setup': lambda q: launcher.tex_status(),
     '/api/project/recent': lambda q: {'projects': recent_projects()},
     '/api/ai/providers': lambda q: ai_manager.providers(),
     '/api/ai/status': lambda q: ai_manager.status(q['id']),
@@ -1546,11 +1580,17 @@ def main(argv=None):
             raise SystemExit(f'--new: {e}')
     if a.webdav and a.root is None:
         ap.error('--webdav needs --root')
-    if a.grammar:
-        from .grammar import integration
-        with integration():
-            return run_editor(a)
-    return run_editor(a)
+    if a.grammar or launcher.load_preferences().get('grammar') is True:
+        if grammar.available():
+            grammar.turn_on(forced=a.grammar)
+        elif a.grammar:
+            raise SystemExit(grammar.MISSING)
+        else:
+            print('warning: grammar checking is on in the settings, but the grammar checker is not installed', flush=True)
+    try:
+        return run_editor(a)
+    finally:
+        grammar.stop()
 
 
 def run_editor(a):
@@ -1574,6 +1614,7 @@ def run_editor(a):
             remember_project(ROOT)
         except ValueError as e:
             raise SystemExit(str(e))
+    launcher.add_tex_to_path()   # a shortcut's PATH often lacks the TeX distribution
     missing = [t for t in ('latexmk', 'synctex') if shutil.which(t) is None]
     if missing:
         print(f'warning: {" and ".join(missing)} not found on PATH; install a TeX distribution such as TeX Live',
