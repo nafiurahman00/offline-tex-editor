@@ -91,7 +91,7 @@ const { chromium } = require('playwright');
     await wait(() => document.querySelectorAll('#histList .he').length === 4);
     const texts = await entries().allTextContents();
     assert.match(texts[0], /Edited sections\/intro\.tex.*Changed outside the editor/);
-    assert.match(texts[1], /Edited main\.tex sections\/intro\.tex.*You/);   // the one using this browser is "You"
+    assert.match(texts[1], /Edited main\.tex sections\/intro\.tex.*Md Nafiu Rahman/);
     assert.match(texts[2], /Edited main\.tex.*Anika Islam/);   // her two saves are one entry
     assert.match(texts[3], /History started/);
     assert.equal(await page.locator('#histList .hday').first().textContent(), 'Today');
@@ -172,8 +172,7 @@ const { chromium } = require('playwright');
     assert.equal(await page.evaluate(async () => (await import('/static/util.js')).app.cm.getValue()), main);
     await wait(() => document.querySelectorAll('#histList .he').length === 6);
     const after = await entries().allTextContents();
-    assert.match(after[0], /Restored to the version of .*You/);   // signed by whoever restored it
-    assert.equal(await entries().first().locator('.who').getAttribute('title'), 'Md Nafiu Rahman');
+    assert.match(after[0], /Restored to the version of .*Md Nafiu Rahman/);   // signed by whoever restored it
     assert.match(after[1], /% unsaved|Edited main\.tex/);                    // the unsaved edit was saved first, so it is kept
 
     // A deleted file can be brought back from the entry that deleted it.

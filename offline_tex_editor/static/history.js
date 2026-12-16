@@ -33,10 +33,9 @@ async function load(append = false) {
   renderWho(); render();
 }
 
-// A person, in their colour; with you = true, the one using this browser is called "You" (the name in its tooltip).
-function personChip(name, you = false) {
-  const h = hueOf(name, people), mine = you && name === (author.name || me);
-  return el('span', { className: 'who', style: h === null ? '' : `--h: ${h}`, title: mine ? name : '' }, mine ? 'You' : name);
+function personChip(name) {
+  const h = hueOf(name, people);
+  return el('span', { className: 'who', style: h === null ? '' : `--h: ${h}` }, name);
 }
 
 function render() {
@@ -51,7 +50,7 @@ function render() {
       el('div', { className: 'heOp' + (files.length > 1 ? ' many' : '') }, verb + ' ',
         ...files.flatMap((f, n) => [n ? ' ' : '', el('span', { className: 'path' }, f)]),
         extra ? el('button', { className: 'link heAll', onclick: ev => { ev.stopPropagation(); opened.add(e.id); render(); } }, extra) : ''));
-    const who = e.authors.length ? e.authors.map(name => personChip(name, true))
+    const who = e.authors.length ? e.authors.map(personChip)
       : [el('span', { className: 'who anon' }, e.source === 'start' ? 'The project as it was' : sourceLabel(e.source) || '')];
     const restored = e.restored ? el('div', { className: 'heNote' }, `Restored to the version of ${shortTime(e.restored.time)}`) : null;
     const labels = e.labels.map(l => el('span', { className: 'hlabel', title: `${l.author ? l.author + ', ' : ''}${fullTime(l.time)}` },
