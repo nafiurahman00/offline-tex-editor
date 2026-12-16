@@ -138,8 +138,14 @@ class Comments(ServerCase):
         self.assertEqual((t['origin'], t['pdf']), ('pdf', {'page': 1, 'text': 'small project for trying'}))
         self.assertEqual(self.get('/api/comments')[1]['threads'][0]['pdf'], {'page': 1, 'text': 'small project for trying'})
         base = dict(file='sections/introduction.tex', anchor=ANCHOR, text='Hi', author='Ada')
+        # The selected words were not found in the source: the comment is on their whole line, and says so.
+        line = self.new(origin='pdf', pdf={'page': 2, 'text': 'December 16, 2026', 'whole_line': True})
+        self.assertEqual(line['pdf'], {'page': 2, 'text': 'December 16, 2026', 'whole_line': True})
+        self.assertNotIn('whole_line', self.new(origin='pdf', pdf={'page': 2, 'text': 'x', 'whole_line': False})['pdf'])
         for extra in ({'origin': 'email'}, {'origin': 'pdf'}, {'origin': 'pdf', 'pdf': {'page': 0, 'text': 'x'}},
-                      {'origin': 'pdf', 'pdf': {'page': True, 'text': 'x'}}, {'origin': 'pdf', 'pdf': {'page': 1, 'text': ' '}}):
+                      {'origin': 'pdf', 'pdf': {'page': True, 'text': 'x'}}, {'origin': 'pdf', 'pdf': {'page': 1, 'text': ' '}},
+                      {'origin': 'pdf', 'pdf': {'page': 1, 'text': 'x', 'whole_line': 1}},
+                      {'origin': 'pdf', 'pdf': {'page': 1, 'text': 'x', 'whole_line': 'yes'}}):
             with self.subTest(extra=extra):
                 self.assertEqual(self.post('/api/comments/new', dict(base, **extra))[0], 400)
         self.assertIsNone(self.new()['pdf'])   # a comment on the source has no PDF place

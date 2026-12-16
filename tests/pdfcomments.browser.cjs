@@ -1,4 +1,5 @@
-// Optional Playwright test of review comments made on the PDF. All edits use a temporary project.
+// Optional Playwright test of review comments made on the PDF. All edits use a temporary project: the example, with
+// enough pages added that the last ones are unloaded while the view is at the top.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -9,6 +10,10 @@ const { chromium } = require('playwright');
 (async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ote-pdfcomments-'));
   fs.cpSync(path.resolve(__dirname, '..', 'example'), root, { recursive: true });
+  const mainTex = path.join(root, 'main.tex');
+  fs.writeFileSync(mainTex, fs.readFileSync(mainTex, 'utf8').replace('\\bibliographystyle{plain}', ['\\clearpage',
+    ...Array.from({ length: 24 }, (_, i) => `Filler page ${i + 1}.\n\\newpage`), 'Far away words to comment on.',
+    '\\clearpage', '\\bibliographystyle{plain}'].join('\n')));
   const port = process.env.PDF_COMMENTS_TEST_PORT || '9005', url = `http://127.0.0.1:${port}`;
   const server = spawn('python3', ['-m', 'offline_tex_editor', '--root', root, '--port', port, '--no-ai'],
     { cwd: path.resolve(__dirname, '..'), stdio: ['ignore', 'pipe', 'pipe'] });
@@ -121,8 +126,68 @@ const { chromium } = require('playwright');
     await wait(() => document.querySelectorAll('#pdf .rvPdfMark').length === 2, null, 600);
     await page.locator('#reviewList .rvThread', { hasText: 'Small?' }).locator('button[aria-label="Resolve"]').click();
     await wait(() => document.querySelectorAll('#pdf .rvPdfMark').length === 1);
+
+    // Words the source does not have at all (the date \maketitle prints): the comment is on the whole line, and both
+    // the draft and the thread say so, with the words selected in the PDF.
+    const today = (await page.evaluate(() => [...document.querySelectorAll('#pdf .page[data-page="1"] .textLayer span')]
+      .map(s => s.textContent.trim()).find(t => /^[A-Z][a-z]+ \d{1,2}, \d{4}$/.test(t))));
+    assert.ok(today, 'the date on page 1');
+    assert.ok(await selectInPdf(today));
+    await wait(() => !document.querySelector('#pdfComment').hidden);
+    await page.locator('#pdfComment').click();
+    await wait(() => !document.querySelector('#reviewDraft').hidden);
+    assert.equal(await draftQuote(), '\\maketitle');
+    assert.match(await page.locator('#reviewDraft .rvNote').textContent(), /not in the source as written.*whole line/);
+    await page.keyboard.type('Leave the date out?');
+    await page.keyboard.press('Control+Enter');
+    await wait(() => /Leave the date out\?/.test(document.querySelector('#reviewList').innerText));
+    const dated = threads().find(id => info(id).pdf?.whole_line);
+    assert.deepEqual(info(dated).pdf, { page: 1, text: today, whole_line: true });
+    assert.ok((await page.locator('#reviewList').innerText()).includes(`From the PDF, page 1, on the whole line: “${today}”`));
+    await wait(id => !!document.querySelector(`#pdf .rvPdfMark[data-thread="${id}"]`), dated);
+    await page.locator(`#pdf .rvPdfMark[data-thread="${dated}"]`).click();   // the card in the source says it too
+    await wait(t => (document.querySelector('.CodeMirror .rvCard')?.innerText || '').includes(t), `on the whole line: “${today}”`);
+
+    // A marker on a page far down stays when the page is unloaded (the view at the top) and drawn again, is above
+    // the new image and text, and still opens its thread.
+    await page.locator('#findBtn').click();
+    await page.locator('#findInput').fill('Far away words');
+    await wait(() => document.querySelector('#findCount').textContent === '1 of 1' && !!document.querySelector('#pdf .hl.cur'));
+    await page.locator('#findClose').click();
+    const far = await page.evaluate(() => +[...document.querySelectorAll('#pdf .textLayer span')]
+      .find(s => s.textContent.includes('Far away words')).closest('.page').dataset.page);
+    assert.ok(far > 20, `far page ${far}`);
+    assert.ok(await selectInPdf('Far away words'));
+    await wait(() => !document.querySelector('#pdfComment').hidden);
+    await page.locator('#pdfComment').click();
+    await wait(() => !document.querySelector('#reviewDraft').hidden);
+    assert.equal(await draftQuote(), 'Far away words');
+    await page.keyboard.type('Far comment');
+    await page.keyboard.press('Control+Enter');
+    const farMark = `#pdf .page[data-page="${far}"] .rvPdfMark`;
+    await wait(sel => !!document.querySelector(sel), farMark);
+    const markAt = () => page.locator(farMark).evaluate(m => parseFloat(m.style.top) / m.closest('.page').offsetHeight);
+    const before = await markAt();
+    await page.evaluate(() => { document.querySelector('#pdfWrap').scrollTop = 0; });
+    await wait(n => !document.querySelector(`#pdf .page[data-page="${n}"] canvas`), far);
+    assert.equal(await page.locator(farMark).count(), 1, 'the marker of an unloaded page');
+    await page.evaluate(n => { document.querySelector('#pdfWrap').scrollTop = document.querySelector(`#pdf .page[data-page="${n}"]`).offsetTop; }, far);
+    await wait(n => !!document.querySelector(`#pdf .page[data-page="${n}"] canvas`) &&
+                    !!document.querySelector(`#pdf .page[data-page="${n}"] .textLayer`), far);
+    assert.ok(await page.locator(farMark).evaluate(m => {
+      const r = m.getBoundingClientRect(); return m.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    }), 'the marker is under the image or text after a redraw');
+    await page.locator(farMark).click();
+    await wait(() => /Far comment/.test(document.querySelector('.CodeMirror .rvCard')?.innerText || ''));
+
+    // Wider pages (the Separate view): the markers are placed again, at the same spot on their page.
+    const narrow = await page.locator(`#pdf .page[data-page="${far}"]`).evaluate(p => p.offsetWidth);
+    await page.locator('#viewMode').selectOption('separate'); await page.locator('#pdfViewTab').click();
+    await wait(([sel, n, w]) => document.querySelector(`#pdf .page[data-page="${n}"]`).offsetWidth > w * 1.3 &&
+                                !!document.querySelector(sel), [farMark, far, narrow]);
+    assert.ok(Math.abs(await markAt() - before) < 0.01, `marker moved on its page: ${before} -> ${await markAt()}`);
     assert.deepEqual(errors, []); assert.deepEqual(external, []);
-    console.log('Browser passed: comment from a PDF selection on the same words in the source, in an \\input file, with words the source writes differently, margin markers opening the thread at its text, double-click SyncTeX unchanged, markers redrawn after a compile and removed when resolved.');
+    console.log('Browser passed: comment from a PDF selection on the same words in the source, in an \\input file, with words the source writes differently, on the whole line when the source does not have them (said in the draft and the thread), margin markers opening the thread at its text, double-click SyncTeX unchanged, markers redrawn after a compile, removed when resolved, kept on a page unloaded and drawn again, and placed again on wider pages.');
   } finally {
     if (browser) await browser.close();
     if (server.exitCode === null && server.signalCode === null) {

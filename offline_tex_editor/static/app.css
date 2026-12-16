@@ -460,6 +460,7 @@ button.rvWhere:hover { text-decoration: underline; }
 .rvMeta { font-size: 11.5px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
 .rvMeta b { color: var(--ink); font-weight: 600; }
 .rvMeta button.link { margin-left: auto; font-size: 13px; }
+.rvNote { font-size: 12px; line-height: 1.4; color: var(--muted); padding: 2px 0 2px 8px; border-left: 3px solid var(--warn); }
 .rvText { white-space: pre-wrap; overflow-wrap: anywhere; }
 .rvActions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
 .rvActions textarea { flex: 1 1 100%; resize: vertical; min-height: 2.2em; }

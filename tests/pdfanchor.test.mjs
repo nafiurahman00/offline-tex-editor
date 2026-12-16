@@ -2,7 +2,7 @@
 // node --test tests/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pdfWords, sourceWords, sourceRange } from '../offline_tex_editor/static/pdfanchor.js';
+import { pdfWords, sourceWords, sourceRange, textLine } from '../offline_tex_editor/static/pdfanchor.js';
 
 const SOURCE = [
   '\\section{Some mathematics}',                                                // 1
@@ -50,4 +50,15 @@ test('null when the words are not there', () => {
   assert.equal(sourceRange(SOURCE, 3, '1'), null);              // only the number of a \ref
   assert.equal(sourceRange(SOURCE, 40, 'Gaussian integral'), null);   // far from the line SyncTeX gave
   assert.equal(sourceRange(SOURCE, 3, ''), null);
+});
+
+test('the whole line to fall back to: one with text, nearest above, then below', () => {
+  const src = ['\\begin{document}', '\\maketitle', '', '% a note', 'First paragraph.', '', 'Second.'].join('\n');
+  assert.equal(textLine(src, 2), 2);    // the line itself
+  assert.equal(textLine(src, 3), 2);    // the blank line ending \maketitle's paragraph: the line above
+  assert.equal(textLine(src, 4), 2);    // a comment has no text either
+  assert.equal(textLine(src, 6), 5);
+  assert.equal(textLine('\n\n\nText.', 1), 4);   // nothing above: below
+  assert.equal(textLine('50% off', 1), 1);       // not a comment: "50" is text
+  assert.equal(textLine(['', '', '', '', '', '', '', '', 'Far.'].join('\n'), 1), null);   // beyond AROUND lines
 });

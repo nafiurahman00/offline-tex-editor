@@ -3,7 +3,7 @@
 // edits (anchor.js). Teammates' comments arrive with a WebDAV sync or a git pull.
 import { $, el, icon, app, state, project, store, api, post, setStatus, confirmClick, debounce } from './util.js';
 import { makeAnchor, findAnchor, posOf } from './anchor.js';
-import { sourceRange } from './pdfanchor.js';
+import { sourceRange, textLine } from './pdfanchor.js';
 
 const cm = app.cm;
 let threads = [], gitName = '', draft = null, focused = null, stale = false, refreshing = null;
@@ -113,6 +113,11 @@ cm.on('gutterClick', (_cm, line, gutter) => {
   if (hit) openInline(hit[0]);
 });
 
+// Where a comment made on the PDF was made. On the whole line: the words selected there are not in the source as
+// written, so they are quoted, as the underline in the source covers the whole line.
+const pdfMeta = t => t.pdf && el('div', { className: 'rvMeta' }, t.pdf.whole_line
+  ? `From the PDF, page ${t.pdf.page}, on the whole line: “${short(t.pdf.text)}”` : `From the PDF, page ${t.pdf.page}`);
+
 // ---------- the thread's card at its text, as in Overleaf: opened by a click, never by typing ----------
 function openInline(id) {
   closeInline();
@@ -131,6 +136,7 @@ function updateInline(scroll = false) {
         el('b', {}, t.comments[0].author), el('time', { dateTime: t.comments[0].time }, when(t.comments[0].time))),
       resolveButton(t),
       el('button', { className: 'rvIcon', title: 'Close (Esc)', ariaLabel: 'Close', onclick: () => { closeInline(); cm.focus(); } }, icon('x'))),
+    pdfMeta(t),
     el('div', { className: 'rvText' }, t.comments[0].text),
     ...t.comments.slice(1).map(c => commentRow(c)),
     replyBox(t, typed));
@@ -250,11 +256,13 @@ pdfButton.onclick = async () => {
   if (!r.ok || !r.path) { setStatus(r.error || 'no source for that text in the PDF (compile again?)', 'err'); return; }
   if (!(await app.openFile(r.path, r.line))) return;
   const doc = cm.getDoc(), text = textOf(doc), found = sourceRange(text, r.line, s.text);
-  const line = Math.min(r.line, doc.lineCount()) - 1;
+  // The words are not in the source as such (math, a macro, the date of \maketitle): the whole line, said so.
+  const line = found ? 0 : textLine(text, Math.min(r.line, doc.lineCount()));
+  if (!found && !line) { setStatus('no source text for that place in the PDF (compile again?)', 'err'); return; }
   const [from, to] = found ? [posOf(text, found.from), posOf(text, found.to)]
-                           : [{ line, ch: 0 }, { line, ch: doc.getLine(line).length }];
-  if (!found) setStatus('the selected words are not in the source as such: the comment is on the whole line', 'ok');
-  beginDraft(r.path, doc, from, to, { page: i, text: s.text.replace(/\s+/g, ' ').trim().slice(0, 2000) });
+                           : [{ line: line - 1, ch: 0 }, { line: line - 1, ch: doc.getLine(line - 1).length }];
+  beginDraft(r.path, doc, from, to, { page: i, text: s.text.replace(/\s+/g, ' ').trim().slice(0, 2000),
+                                      ...(found ? {} : { whole_line: true }) });
 };
 
 
@@ -270,6 +278,9 @@ function renderDraft() {
   $('reviewDraft').replaceChildren(
     el('div', { className: 'rvWhere' }, `${draft.path}:${pos ? pos.from.line + 1 : '?'}`),
     draft.pdf ? el('div', { className: 'rvMeta' }, `From the PDF, page ${draft.pdf.page}: “${short(draft.pdf.text)}”`) : null,
+    draft.pdf?.whole_line ? el('div', { className: 'rvNote' }, 'These words are not in the source as written (math, a ' +
+      'macro or generated text, say), so the comment will be on the whole line below. To comment on just some ' +
+      'words, select them in the source instead.') : null,
     el('blockquote', {}, short(pos ? draft.doc.getRange(pos.from, pos.to, '\n') : '')),
     el('textarea', { id: 'reviewText', rows: 3, placeholder: 'Your comment (Ctrl/Cmd+Enter to send)',
                      onkeydown: e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submitDraft(); }
@@ -371,7 +382,7 @@ function threadCard(t, where) {
       el('button', { className: 'link rvWhere', title: 'Show it in the source', onclick: () => go(t) },
         where ? `${t.file}:${where.line}` : `${t.file}: the commented text was changed or removed`),
       resolveButton(t), bin),
-    t.pdf ? el('div', { className: 'rvMeta' }, `From the PDF, page ${t.pdf.page}`) : null,
+    pdfMeta(t),
     el('blockquote', {}, short(t.anchor.quote)),
     ...t.comments.map(c => commentRow(c, button => del(c.id, button))),
     t.resolved ? el('div', { className: 'rvMeta' }, `Resolved by ${t.resolved_by}, ${when(t.resolved_at)}`) : null,

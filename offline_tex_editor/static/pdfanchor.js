@@ -62,3 +62,14 @@ export function sourceRange(source, line, selected) {
   if (!best || best.hits.length < Math.max(1, Math.ceil(want.length * 0.6))) return null;
   return { from: have[best.hits[0]].from, to: have[best.hits[best.hits.length - 1]].to };
 }
+
+// The line a comment falls back to when the selected words are not found: SyncTeX's line, or, when that one has no
+// text (often the blank line that ends a paragraph, which is where TeX reports it, or a % comment), the nearest
+// line with text above it, else below it. Lines from 1; null when there is none within AROUND lines.
+export function textLine(source, line) {
+  const lines = source.split('\n');
+  const has = n => n >= 1 && n <= lines.length && !!lines[n - 1].replace(/(^|[^\\])%.*/, '$1').trim();
+  for (let d = 0; d <= AROUND; d++) if (has(line - d)) return line - d;
+  for (let d = 1; d <= AROUND; d++) if (has(line + d)) return line + d;
+  return null;
+}

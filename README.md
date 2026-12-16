@@ -265,9 +265,11 @@ TeX installation, so reports are welcome.
 - Click commented text, or its icon, to open the thread right there: read and reply, resolve it with ✓, and close it
   with ✕ or Esc. Moving the cursor in with the keyboard never opens it over what you are writing
 - Comment on the PDF too, for co-authors who read rather than edit: select text in the preview and press **Comment**.
-  SyncTeX finds that text in the source, so the comment sits on the same words there (on the whole line when the
-  source writes them differently, as with a `\ref`). Open threads are marked in the PDF's margin; click a marker to
-  open the thread at its text
+  SyncTeX finds that text in the source, so the comment sits on the same words there, also when the source adds
+  markup or a `\ref` between them. When the source does not have the words as written (math, a macro, the date
+  `\maketitle` prints), the comment is on their whole line, and the draft and the thread say so and quote the
+  words selected in the PDF. Open threads are marked in the PDF's margin; click a marker to open the thread at its
+  text
 - The **Review** panel lists the threads by file and line, with a filter for open, resolved and all; ✓ resolves or
   reopens a thread and the bin deletes it. Click a thread's place to select its text. Your name, filled in from git,
   is kept in this browser

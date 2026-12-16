@@ -56,11 +56,17 @@ def anchor_field(value):
 
 
 def pdf_field(value):
-    """Where a comment made on the PDF was made: {page, text} (the page from 1, the text selected there)."""
+    """Where a comment made on the PDF was made: {page, text} (the page from 1, the text selected there), and
+    whole_line: true when the selected words were not found in the source, so the comment is on their whole line."""
     if not isinstance(value, dict) or not isinstance(value.get('page'), int) or isinstance(value.get('page'), bool) or \
             value['page'] < 1:
         raise CommentError('the PDF page of the comment is not valid')
-    return {'page': value['page'], 'text': text_field(value.get('text'), 'the text selected in the PDF', MAX_QUOTE)}
+    if not isinstance(value.get('whole_line', False), bool):
+        raise CommentError('whole_line of the PDF comment must be true or false')
+    pdf = {'page': value['page'], 'text': text_field(value.get('text'), 'the text selected in the PDF', MAX_QUOTE)}
+    if value.get('whole_line'):
+        pdf['whole_line'] = True
+    return pdf
 
 
 def now():
