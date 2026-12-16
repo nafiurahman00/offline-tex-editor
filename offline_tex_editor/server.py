@@ -21,6 +21,7 @@ import re
 import shutil
 import signal
 import socket
+import socketserver
 import stat
 import subprocess
 import sys
@@ -1485,6 +1486,12 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     # On Windows SO_REUSEADDR lets two servers share a port, which would hide that the port is busy.
     allow_reuse_address = os.name != 'nt'
+
+    def server_bind(self):
+        # HTTPServer.server_bind also looks up the host's full name with socket.getfqdn, which nothing here uses. On
+        # a computer without a network, or whose DNS does not answer (macOS especially), that waits for many seconds.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 SERVER = None   # the running server, for /api/app/quit

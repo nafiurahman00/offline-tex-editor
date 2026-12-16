@@ -229,6 +229,16 @@ class Running(unittest.TestCase):
         finally:
             busy.server_close()
 
+    def test_starts_without_looking_up_the_host_name(self):
+        """socket.getfqdn, which HTTPServer calls, waits for DNS: up to half a minute on an offline Mac."""
+        with patch.object(server.socket, 'getfqdn', side_effect=AssertionError('looked up the host name')):
+            srv = server.make_server('127.0.0.1', 0)
+        try:
+            self.assertEqual(srv.server_name, '127.0.0.1')
+            self.assertEqual(srv.server_port, srv.server_address[1])
+        finally:
+            srv.server_close()
+
     def test_reuse_opens_the_running_one(self):
         with patch.object(server.launcher, 'running_editor', return_value='http://127.0.0.1:8765/'), \
                 patch.object(server, 'make_server') as make, patch.object(server.webbrowser, 'open') as browse, \
