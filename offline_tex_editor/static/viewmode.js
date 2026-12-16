@@ -26,7 +26,7 @@ function applyLayout(refit = true) {
   }
   if (!$('pdfPane').hidden) { wrap.scrollTop = pdfScroll.top; wrap.scrollLeft = pdfScroll.left; }
   if (!$('editorWrap').hidden) app.cm.refresh();
-  if (refit && !$('pdfPane').hidden) app.refitPdf();
+  if (refit && !$('pdfPane').hidden) app.refitNow();
 }
 
 function showPane(name) {
