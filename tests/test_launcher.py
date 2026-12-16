@@ -58,6 +58,7 @@ class Shortcuts(unittest.TestCase):
         (bin_dir / 'pythonw.exe').unlink()
         self.assertEqual(launcher.launch(bin_dir / 'python.exe', 'win32')[0], bin_dir / 'python.exe')
 
+    @unittest.skipIf(os.name == 'nt', 'POSIX paths, which Windows would write with backslashes')
     def test_desktop_entry_quoting(self):
         self.assertEqual(launcher.desktop_arg('/usr/bin/python3'), '/usr/bin/python3')
         self.assertEqual(launcher.desktop_arg('/home/a b/python'), '"/home/a b/python"')
@@ -65,6 +66,7 @@ class Shortcuts(unittest.TestCase):
         self.assertEqual(launcher.desktop_arg('100%'), '100%%')
         self.assertEqual(launcher.desktop_arg('--open'), '--open')
 
+    @unittest.skipIf(os.name == 'nt', 'POSIX paths, which Windows would write with backslashes')
     def test_linux(self):
         (self.home / 'Desktop').mkdir()
         made = launcher.create_shortcut('linux', python='/opt/py env/bin/python3', home=self.home, env=self.env)
@@ -86,6 +88,7 @@ class Shortcuts(unittest.TestCase):
         shutil.rmtree(self.home / 'Desktop')
         self.assertEqual(launcher.create_shortcut('linux', python='/usr/bin/python3', home=self.home, env=self.env), [menu])
 
+    @unittest.skipIf(os.name == 'nt', 'POSIX paths, which Windows would write with backslashes')
     def test_macos(self):
         made = launcher.create_shortcut('darwin', python="/Users/o'neil/py/bin/python3", home=self.home, env=self.env)
         app = self.home / 'Applications' / 'Offline TeX Editor.app'
@@ -100,7 +103,8 @@ class Shortcuts(unittest.TestCase):
         text = script.read_text()
         self.assertIn('/usr/libexec/path_helper -s', text)   # MacTeX's folder, which apps do not get
         self.assertIn(f"cd '{REPO}' || exit 1\n", text)
-        self.assertIn("exec '/Users/o'\\''neil/py/bin/python3' '-m' 'offline_tex_editor' '--open' '--reuse' '--log'\n", text)
+        self.assertIn("\n'/Users/o'\\''neil/py/bin/python3' '-m' 'offline_tex_editor' '--open' '--reuse' '--log' "
+                      "</dev/null >/dev/null 2>&1 &\n", text)   # the app ends at once, so a second click starts it again
 
     def test_windows(self):
         bin_dir = self.home / 'Python313'
@@ -131,7 +135,7 @@ class Shortcuts(unittest.TestCase):
                 patch('builtins.print') as out:
             self.assertIsNone(server.main(['--shortcut']))
         make.assert_called_once_with()
-        self.assertIn('/a/b.desktop', str(out.call_args))
+        self.assertIn(str(Path('/a/b.desktop')), out.call_args[0][0])
         with patch.object(server.launcher, 'create_shortcut', side_effect=OSError('PowerShell is needed')):
             with self.assertRaises(SystemExit) as e:
                 server.main(['--shortcut'])
@@ -160,6 +164,21 @@ class Running(unittest.TestCase):
             for s in (editor, other):
                 s.shutdown()
                 s.server_close()
+
+    def test_free_ports_are_not_asked(self):
+        """Asking a port where nothing listens takes two seconds on Windows: the shortcut would wait for 20 of them."""
+        free = server.make_server('127.0.0.1', 0)
+        free_port = free.server_address[1]
+        free.server_close()
+        self.assertFalse(launcher.in_use(free_port))
+        with patch.object(launcher.urllib.request, 'build_opener') as opener:
+            self.assertIsNone(launcher.running_editor([free_port]))
+        opener.return_value.open.assert_not_called()
+        busy = server.make_server('127.0.0.1', 0)
+        try:
+            self.assertTrue(launcher.in_use(busy.server_address[1]))
+        finally:
+            busy.server_close()
 
     def test_reuse_opens_the_running_one(self):
         with patch.object(server.launcher, 'running_editor', return_value='http://127.0.0.1:8765/'), \

@@ -12,6 +12,7 @@ import os
 import plistlib
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -171,7 +172,9 @@ def macos_shortcut(python, args, workdir, home, env, desktop=True):
         '# Apps get a short PATH: add the system one, with MacTeX (/Library/TeX/texbin, from /etc/paths.d).',
         '[ -x /usr/libexec/path_helper ] && eval "$(/usr/libexec/path_helper -s)"',
         f'cd {quote(workdir or home)} || exit 1',
-        'exec ' + ' '.join(quote(a) for a in [python, *args]), '']), encoding='utf-8')
+        '# In the background, and this app ends: macOS only brings an app that still runs to the front, so a second',
+        '# click would not start --reuse, which opens the running editor in the browser. Output goes to editor.log.',
+        ' '.join(quote(a) for a in [python, *args]) + ' </dev/null >/dev/null 2>&1 &', '']), encoding='utf-8')
     script.chmod(0o755)
     return [app]
 
@@ -187,10 +190,25 @@ def create_shortcut(platform=None, python=None, home=None, env=None, desktop=Tru
 
 # ---------- an editor already running ----------
 
+def in_use(port, host='127.0.0.1'):
+    """Whether a program listens on host:port. Trying to bind it is instant, while connecting to a port where nothing
+    listens takes about two seconds on Windows before it is refused."""
+    with socket.socket(socket.AF_INET6 if ':' in host else socket.AF_INET) as s:
+        if os.name != 'nt':   # as the server does: connections closed a moment ago do not count (on Windows, this
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)   # option would let it bind a port in use)
+        try:
+            s.bind((host, port))
+        except OSError:
+            return True
+    return False
+
+
 def running_editor(ports, host='127.0.0.1'):
     """The address of an Offline TeX Editor already listening on one of these ports, or None."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # never through a proxy
     for port in ports:
+        if not in_use(port, host):
+            continue
         try:
             with opener.open(f'http://{host}:{port}/api/project/status', timeout=2) as r:
                 if r.headers.get('Server', '').startswith('OfflineTeXEditor/'):

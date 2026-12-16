@@ -1460,6 +1460,7 @@ def quit_editor():
     """Stop the server (the editor's Quit button), once this request has been answered."""
     if SERVER is None:
         raise UserError('the editor is not running as a server')
+    print('Quit in the browser: stopping the editor', flush=True)
     threading.Timer(0.3, SERVER.shutdown).start()
     return {'stopping': True}
 
@@ -1612,6 +1613,7 @@ def run_editor(a):
         proc = proc_state['proc']
         if proc is not None:
             kill_tree(proc)
+        print('The editor has stopped.', flush=True)
 
 
 if __name__ == '__main__':

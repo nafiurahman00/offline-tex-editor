@@ -26,13 +26,14 @@ LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def wait(what, check, seconds):
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
+    start = time.monotonic()
+    while time.monotonic() < start + seconds:
         result = check()
         if result:
+            print(f'{what}: after {time.monotonic() - start:.1f} s')
             return result
         time.sleep(0.5)
-    raise SystemExit(f'FAILED: {what} (after {seconds} s)\n--- editor.log:\n{log_text()}')
+    raise SystemExit(f'FAILED: {what} (after {seconds} s; editors on {editors()})\n--- editor.log:\n{log_text()}')
 
 
 def log_text():
@@ -102,7 +103,7 @@ def main():
     shortcut = check_shortcut(made)
 
     click(shortcut)
-    port, = wait('the editor started from the shortcut', editors, 90)
+    port, = wait('the editor started from the shortcut', editors, 60)
     print(f'The editor answers on port {port}')
     with LOCAL.open(f'http://127.0.0.1:{port}/', timeout=10) as r:
         assert b'Welcome' in r.read(), 'the start page'
@@ -119,6 +120,7 @@ def main():
     with LOCAL.open(request, timeout=10) as r:
         assert json.load(r) == {'stopping': True}
     wait('the editor to stop after Quit', lambda: not editors(), 30)
+    wait('"The editor has stopped." in editor.log', lambda: 'The editor has stopped.' in log_text(), 30)
     text = log_text()
     print(f'Quit stopped it\n--- editor.log:\n{text}')
     assert text.startswith('--- ') and 'Traceback' not in text, 'editor.log'
