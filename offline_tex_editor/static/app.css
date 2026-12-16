@@ -347,6 +347,8 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
 #pdf { padding: 12px 0; display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .page { position: relative; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
 .page canvas { display: block; }
+.pageError { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px;
+  text-align: center; color: #b42318; font-size: 14px; }
 /* Before you submit (in the Download panel) */
 #checkBox { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
 #checkBox h3 { margin: 0; font-size: 13px; }

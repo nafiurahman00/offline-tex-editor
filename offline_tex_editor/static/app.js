@@ -65,6 +65,7 @@ document.addEventListener('keydown', e => {
 
 // ---------- start ----------
 (async () => {
+  const pdfShown = app.loadPdf();   // the PDF needs none of the rest: show it while the files and tabs load
   await app.loadFiles();
   await app.restoreTabs(project.main);
   app.refreshComments();
@@ -73,5 +74,5 @@ document.addEventListener('keydown', e => {
   const s = await api('/api/status');
   if (s.running) setStatus('initial compile…', 'run');
   else if (s.finished) app.showResult(s);
-  await app.loadPdf();
+  await pdfShown;
 })();
