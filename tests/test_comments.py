@@ -172,9 +172,11 @@ class Comments(ServerCase):
     @unittest.skipUnless(shutil.which('git'), 'git not installed')
     def test_through_the_git_panel(self):
         """Comments are ordinary files to git: listed, staged and committed with the sources, and deleted too."""
-        git = lambda *a: subprocess.run(['git', '-c', 'user.name=T', '-c', 'user.email=t@example.org', *a],
-                                        cwd=self.root, check=True, capture_output=True)
+        git = lambda *a: subprocess.run(['git', *a], cwd=self.root, check=True, capture_output=True)
         git('init', '-q')
+        # In the repository's config, not -c: the Git panel's commit below runs git itself (CI has no identity).
+        for k, v in (('user.name', 'Test'), ('user.email', 'test@example.invalid'), ('commit.gpgsign', 'false')):
+            git('config', k, v)
         git('add', '.')
         git('commit', '-q', '-m', 'Paper')
         t = self.new()
