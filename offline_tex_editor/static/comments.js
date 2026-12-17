@@ -13,6 +13,9 @@ const GUTTER = 'cm-review-gutter';
 const marks = new Map();       // thread id -> { doc, mark, key }: the underline of an open thread in an open document
 const watched = new WeakSet(); // documents whose reloads from disk put the underlines back
 const saved = new Map();       // path -> text (\n line breaks) of a file with threads that is not open, until the next refresh
+// thread id -> a reply typed but not sent yet. The panel and the card are drawn again after edits, syncs and tab
+// switches, so the text lives here rather than in their text boxes.
+const unsent = new Map();
 
 // Comments compare texts with \n line breaks, whatever the file uses, so everyone finds the same places.
 const textOf = doc => doc.getValue('\n');
@@ -130,7 +133,7 @@ function updateInline(scroll = false) {
   if (!inline) return;
   const t = threads.find(x => x.id === inline.id), m = marks.get(inline.id), pos = m?.doc === cm.getDoc() && m.mark.find();
   if (!t || t.resolved || !pos) { closeInline(); return; }
-  const node = inline.node, typed = node.querySelector('textarea')?.value || '', hadFocus = node.contains(document.activeElement);
+  const node = inline.node, typing = typingIn(node);
   node.replaceChildren(
     el('div', { className: 'rvCardHead' }, el('span', { className: 'rvCardWho' }, avatar(t.comments[0].author),
         el('b', {}, t.comments[0].author), el('time', { dateTime: t.comments[0].time }, when(t.comments[0].time))),
@@ -139,9 +142,9 @@ function updateInline(scroll = false) {
     pdfMeta(t),
     el('div', { className: 'rvText' }, t.comments[0].text),
     ...t.comments.slice(1).map(c => commentRow(c)),
-    replyBox(t, typed));
+    replyBox(t));
   node.onkeydown = e => { if (e.key === 'Escape') { e.preventDefault(); closeInline(); cm.focus(); } };
-  if (hadFocus) node.querySelector('textarea').focus();   // after a reply, so Escape still closes the card
+  keepTyping(node, typing);   // also after a reply, so Escape still closes the card
   const at = { line: pos.to.line, ch: pos.from.line === pos.to.line ? pos.from.ch : 0 };
   if (!node.parentNode || scroll) cm.addWidget(at, node, scroll);
 }
@@ -356,16 +359,31 @@ function commentRow(c, onDelete) {
     el('div', { className: 'rvText' }, c.text));
 }
 
-function replyBox(t, typed = '') {
-  const reply = el('textarea', { rows: 1, placeholder: 'Reply', ariaLabel: 'Reply', value: typed,
+function replyBox(t) {
+  const reply = el('textarea', { rows: 1, placeholder: 'Reply', ariaLabel: 'Reply', value: unsent.get(t.id) || '',
+                                 dataset: { thread: t.id },
+                                 oninput: () => { if (reply.value) unsent.set(t.id, reply.value); else unsent.delete(t.id); },
                                  onkeydown: e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send_(); } } });
   const send_ = async () => {
     if (!reply.value.trim()) return;
     if (!myName()) { note('Write your name first: it goes with your comments.'); app.showTab('review'); $('reviewName').focus(); return; }
     const r = await send('/api/comments/reply', { thread: t.id, text: reply.value, author: myName() });
-    if (r) { reply.value = ''; focused = t.id; replace(r); }
+    if (r) { reply.value = ''; unsent.delete(t.id); focused = t.id; replace(r); }
   };
   return el('div', { className: 'rvActions' }, reply, el('button', { onclick: send_ }, 'Reply'));
+}
+
+// The reply box being typed in (or whose Reply button was pressed) inside node, to give it the focus again once node
+// is drawn again.
+function typingIn(node) {
+  const a = document.activeElement, box = node.contains(a) && a.closest('.rvActions')?.querySelector('textarea');
+  return box ? { thread: box.dataset.thread, from: box.selectionStart, to: box.selectionEnd, inBox: a === box } : null;
+}
+function keepTyping(node, typing) {
+  const box = typing && node.querySelector(`textarea[data-thread="${CSS.escape(typing.thread)}"]`);
+  if (!box) return;
+  box.focus();
+  if (typing.inBox) box.setSelectionRange(typing.from, typing.to);
 }
 
 function threadCard(t, where) {
@@ -414,7 +432,9 @@ async function render() {
   if (!rows.length && !draft) rows.push(el('div', { className: 'note rvEmpty' }, threads.length
     ? `No ${show === 'resolved' ? 'resolved' : 'open'} comments.`
     : 'No comments yet. Select text and press Ctrl/Cmd+Alt+M, or use the button above, to comment on it.'));
-  $('reviewList').replaceChildren(...rows);
+  const list = $('reviewList'), typing = typingIn(list);
+  list.replaceChildren(...rows);
+  keepTyping(list, typing);
 }
 
 // While typing, the panel's line numbers follow (the underlines follow at once).

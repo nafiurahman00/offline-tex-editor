@@ -93,6 +93,36 @@ const { chromium } = require('playwright');
     assert.equal(files().length, 4);   // the anchor update
     await wait(() => /main\.tex:21/.test(document.querySelector('#reviewList .rvThread').textContent));
 
+    // A reply typed but not sent stays when the panel is drawn again: after an edit in its file, after a sync while
+    // typing it (the cursor stays in it), and after a switch to Files and back. Sending clears it, also for later.
+    const replyBox = page.locator('#reviewList textarea[aria-label="Reply"]');
+    const redrawn = async action => {   // action, then wait until the panel's cards are new ones
+      await page.evaluate(() => { for (const c of document.querySelectorAll('#reviewList .rvThread')) c.dataset.old = '1'; });
+      await action();
+      await wait(() => !!document.querySelector('#reviewList .rvThread') && !document.querySelector('#reviewList .rvThread[data-old]'));
+    };
+    const synced = () => page.evaluate(async () => (await import('/static/util.js')).app.filesChanged());
+    await replyBox.fill('Not sent');
+    await redrawn(async () => insert(' too', await select('% above it') + '% above it'.length));
+    assert.equal(await replyBox.inputValue(), 'Not sent');
+    await page.evaluate(async () => (await import('/static/util.js')).app.save('main.tex', { compile: false }));
+    await replyBox.focus(); await page.keyboard.press('End');
+    await redrawn(synced);
+    await page.keyboard.type(' yet');
+    assert.equal(await replyBox.inputValue(), 'Not sent yet');
+    await redrawn(async () => {
+      await page.locator('#sideTabs [data-tab="files"]').click();
+      await page.locator('#sideTabs [data-tab="review"]').click();
+    });
+    assert.equal(await replyBox.inputValue(), 'Not sent yet');
+    await page.locator('#reviewList button', { hasText: 'Reply' }).click();
+    await wait(() => [...document.querySelectorAll('#reviewList .rvComment')].some(c => /Not sent yet/.test(c.textContent)));
+    assert.equal(files().length, 5);
+    assert.equal(await replyBox.inputValue(), '');
+    await redrawn(synced);
+    assert.equal(await replyBox.inputValue(), '');
+    await cursorAt('% Two');   // back at the top
+
     // The cursor in commented text shows its thread.
     await wait(() => !document.querySelector('#reviewList .rvThread').classList.contains('on'));   // cursor at the top
     await cursorAt('type integral');
@@ -187,7 +217,7 @@ const { chromium } = require('playwright');
     // nothing of it is in the file list
     assert.equal(await page.locator('#files [data-dir^=".comments"], #files [data-path^=".comments"]').count(), 0);
     assert.deepEqual(errors, []); assert.deepEqual(external, []);
-    console.log('Browser passed: comment on a selection with Ctrl+Alt+M, reply, underline following edits and the anchor saved, cursor showing its thread, the card at the text (click, gutter icon, reply, Escape, close, resolve), reopen/filter, a teammate\'s comment arriving as files, reload from disk, another project\'s page refused, delete to the trash, nothing in the file list.');
+    console.log('Browser passed: comment on a selection with Ctrl+Alt+M, reply, underline following edits and the anchor saved, an unsent reply kept while the panel is drawn again, cursor showing its thread, the card at the text (click, gutter icon, reply, Escape, close, resolve), reopen/filter, a teammate\'s comment arriving as files, reload from disk, another project\'s page refused, delete to the trash, nothing in the file list.');
   } finally {
     if (browser) await browser.close();
     if (server.exitCode === null && server.signalCode === null) {
