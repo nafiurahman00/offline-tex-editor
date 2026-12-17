@@ -677,9 +677,9 @@ class ReviewComments(DavCase):
         comments.add(self.a, t['id'], 'comment', 'Alice', self.safe(self.a), text='Or split it.')
         extra = [f'.comments/{t["id"]}/notes.txt', f'.comments/{t["id"]}/plot.png', '.comments/notes.txt']
         write(self.a, {rel: b'mine' for rel in extra})
-        # The same names on the server, put there by another program. .Comments/ is .comments/ on Windows and macOS.
-        for rel in (*extra, '.Comments/notes.txt'):
+        for rel in extra:   # the same names on the server, put there by another program
             self.dav.write(rel, b'theirs')
+        self.assertFalse(webdav.syncable('.Comments/notes.txt'))   # the same folder on Windows and macOS
         up = self.sync(self.a)['uploaded']
         self.assertEqual(len(up), 3)   # thread.json, the comment and the reply
         self.assertTrue(all(project.is_comment_file(x) for x in up))
@@ -692,7 +692,7 @@ class ReviewComments(DavCase):
             self.assertFalse(any(project.in_comments(x) for x in files + assets))
         self.assertEqual([(self.a / rel).read_bytes() for rel in extra], [b'mine'] * 3)
         self.assertEqual([self.dav.read(rel) for rel in extra], [b'theirs'] * 3)
-        self.assertEqual([n for n in self.names(self.b) if n.endswith(('.txt', '.png')) and 'omments' in n], [])
+        self.assertEqual([n for n in self.names(self.b) if n.endswith(('.txt', '.png')) and '.comments' in n], [])
 
     def test_threads_started_resolved_and_reopened_at_the_same_time(self):
         self.both()
