@@ -161,7 +161,9 @@ class Comments(ServerCase):
         self.assertEqual(list(outside.iterdir()), [])
 
     def test_kept_out_of_the_file_list_and_downloads(self):
-        self.new()
+        t = self.new()
+        # Also files that are no comment's, of kinds the file list shows elsewhere.
+        write(self.root, {f'.comments/{t["id"]}/notes.txt': 'x', f'.comments/{t["id"]}/plot.png': b'\x89PNG'})
         files = self.get('/api/files')[1]
         self.assertFalse(any('.comments' in x for x in files['files'] + files['assets'] + files['dirs']))
         for kind in ('sources', 'submission'):
@@ -309,6 +311,9 @@ class CommentFiles(unittest.TestCase):
                '.comments/20261211-3f9a1c2e/notes.txt', 'sections/.comments/20261211-3f9a1c2e/thread.json',
                '.comments/20261211-3f9a1c2e/../../main.tex', '.comments/20261211-3F9A1C2E/thread.json']
         self.assertEqual([project.is_comment_file(x) for x in ok + bad], [True] * 2 + [False] * len(bad))
+        inside = ['.comments', '.comments/notes.txt', '.Comments/x/plot.png']
+        outside = ['sections/.comments/a.txt', '.commentsx/a.txt']
+        self.assertEqual([project.in_comments(x) for x in inside + outside], [True] * 3 + [False] * 2)
         with tempfile.TemporaryDirectory() as d:
             root = Path(d).resolve()
             write(root, {'main.tex': 'x', '.comments/20261211-3f9a1c2e/thread.json': '{}',

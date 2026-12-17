@@ -24,10 +24,10 @@ server with MOVE (the server's wins when both renamed). Names the server has in 
 here: they are left out of the sync, and the user is asked to rename one. Elsewhere they are synced, with a warning.
 
 Only editable sources and images/PDFs are synced, never build/ or .git/, and paths from the server must stay inside the
-project. A new or changed .latexmkrc from the server (Perl code that runs when compiling) is held back until the user
-accepts it. Passwords stay in memory or come from ~/.netrc: nothing here writes them to disk. They are sent with Basic
-authentication, or Digest when the server asks for it. Redirects are not followed, so the password goes only to the
-address the user entered.
+project. From the review comments' folder (.comments/), only the comments' own files are synced. A new or changed
+.latexmkrc from the server (Perl code that runs when compiling) is held back until the user accepts it. Passwords stay
+in memory or come from ~/.netrc: nothing here writes them to disk. They are sent with Basic authentication, or Digest
+when the server asks for it. Redirects are not followed, so the password goes only to the address the user entered.
 """
 import base64
 import contextlib
@@ -111,9 +111,13 @@ def valid_rel(rel):
 
 
 def syncable(rel):
+    """A file that is synced. In the review comments' folder only the comments' own files are, in both directions,
+    whatever else is there."""
+    if project.in_comments(rel):
+        return project.is_comment_file(rel)
     p = PurePosixPath(rel)
     return (not project.skipped(rel) and not COPY.search(p.name)
-            and (project.is_editable(p) or p.suffix.lower() in project.ASSETS or project.is_comment_file(rel)))
+            and (project.is_editable(p) or p.suffix.lower() in project.ASSETS))
 
 
 def syncable_dir(rel):

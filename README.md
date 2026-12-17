@@ -279,7 +279,8 @@ TeX installation, so reports are welcome.
 - Comments are files in the project's hidden `.comments/` folder, so they travel with the project: WebDAV syncs them,
   and git keeps them when you commit them. Each comment, reply or change is a file of its own that is never changed
   afterwards, so teammates commenting at the same time never conflict. Deleted comments go to
-  `build/.editor-trash/`. The folder is not shown in the file list, and the downloaded .zip files leave it out
+  `build/.editor-trash/`. The folder is not shown in the file list, and the downloaded .zip files leave it out.
+  WebDAV syncs only the comments' own files from it: anything else put in `.comments/` stays on that computer
 
 ## What's new
 

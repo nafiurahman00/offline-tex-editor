@@ -669,6 +669,30 @@ class ReviewComments(DavCase):
         self.assertEqual(comments.threads(self.b, self.safe(self.b)), [])
         self.assertFalse(any(n.startswith('.comments/') for n in self.dav.files()))
 
+    def test_only_the_comments_own_files_are_synced_from_their_folder(self):
+        """Anything else in .comments/, even a .txt or a .png, is neither uploaded nor downloaded."""
+        self.both()
+        anchor = {'quote': 'Line 3', 'prefix': '', 'suffix': ' of the', 'line': 3}
+        t = comments.create(self.a, 'intro.tex', anchor, 'Too long?', 'Alice', self.safe(self.a))
+        comments.add(self.a, t['id'], 'comment', 'Alice', self.safe(self.a), text='Or split it.')
+        extra = [f'.comments/{t["id"]}/notes.txt', f'.comments/{t["id"]}/plot.png', '.comments/notes.txt']
+        write(self.a, {rel: b'mine' for rel in extra})
+        # The same names on the server, put there by another program. .Comments/ is .comments/ on Windows and macOS.
+        for rel in (*extra, '.Comments/notes.txt'):
+            self.dav.write(rel, b'theirs')
+        up = self.sync(self.a)['uploaded']
+        self.assertEqual(len(up), 3)   # thread.json, the comment and the reply
+        self.assertTrue(all(project.is_comment_file(x) for x in up))
+        self.assertEqual(sorted(self.sync(self.b)['downloaded']), sorted(up))
+        self.assertEqual(len(self.thread(self.b, t['id'])['comments']), 2)
+        for root in (self.a, self.b):
+            r = self.sync(root)
+            self.assertEqual((r['uploaded'], r['downloaded'], r['conflicts'], r['copies']), ([], [], [], []))
+            files, assets = project.list_files(root)
+            self.assertFalse(any(project.in_comments(x) for x in files + assets))
+        self.assertEqual([(self.a / rel).read_bytes() for rel in extra], [b'mine'] * 3)
+        self.assertEqual([self.dav.read(rel) for rel in extra], [b'theirs'] * 3)
+        self.assertEqual([n for n in self.names(self.b) if n.endswith(('.txt', '.png')) and 'omments' in n], [])
 
     def test_threads_started_resolved_and_reopened_at_the_same_time(self):
         self.both()

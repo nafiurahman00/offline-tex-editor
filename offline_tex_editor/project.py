@@ -49,7 +49,13 @@ def list_dirs(root):
     """Every folder (also empty ones) as POSIX paths relative to root, skipping build/, .git/ and the like, and the
     review comments' folder."""
     return [rel for d, dirs, _ in _walk(root) for x in dirs for rel in [(d / x).relative_to(root).as_posix()]
-            if rel != COMMENTS_DIR and not rel.startswith(COMMENTS_DIR + '/')]
+            if not in_comments(rel)]
+
+
+def in_comments(rel):
+    """Whether rel is the review comments' folder at the root or inside it. Any spelling: on Windows and macOS,
+    .Comments/ is the same folder."""
+    return rel.split('/', 1)[0].lower() == COMMENTS_DIR
 
 
 def is_comment_file(rel):
@@ -66,9 +72,12 @@ def comment_files(root):
 
 
 def list_files(root):
-    """(editable sources, assets such as images), as POSIX paths relative to root."""
+    """(editable sources, assets such as images), as POSIX paths relative to root. Nothing in the review comments'
+    folder, not even a .txt or .png someone put there."""
     files, assets = [], []
     for p, rel in walk(root):
+        if in_comments(rel):
+            continue
         if is_editable(p):
             files.append(rel)
         elif p.suffix.lower() in ASSETS:
