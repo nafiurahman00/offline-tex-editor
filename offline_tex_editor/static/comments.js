@@ -359,16 +359,27 @@ function commentRow(c, onDelete) {
     el('div', { className: 'rvText' }, c.text));
 }
 
+// Both reply boxes can be visible for one thread. Keep the other one current without moving the typing cursor.
+function setReply(id, value) {
+  if (value) unsent.set(id, value); else unsent.delete(id);
+  for (const box of document.querySelectorAll(`textarea[data-thread="${CSS.escape(id)}"]`))
+    if (box.value !== value) box.value = value;
+}
+
 function replyBox(t) {
   const reply = el('textarea', { rows: 1, placeholder: 'Reply', ariaLabel: 'Reply', value: unsent.get(t.id) || '',
                                  dataset: { thread: t.id },
-                                 oninput: () => { if (reply.value) unsent.set(t.id, reply.value); else unsent.delete(t.id); },
+                                 oninput: () => setReply(t.id, reply.value),
                                  onkeydown: e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send_(); } } });
   const send_ = async () => {
     if (!reply.value.trim()) return;
     if (!myName()) { note('Write your name first: it goes with your comments.'); app.showTab('review'); $('reviewName').focus(); return; }
-    const r = await send('/api/comments/reply', { thread: t.id, text: reply.value, author: myName() });
-    if (r) { reply.value = ''; unsent.delete(t.id); focused = t.id; replace(r); }
+    const text = reply.value;
+    const r = await send('/api/comments/reply', { thread: t.id, text, author: myName() });
+    if (r) {
+      if (unsent.get(t.id) === text) setReply(t.id, '');   // keep edits made while sending
+      focused = t.id; replace(r);
+    }
   };
   return el('div', { className: 'rvActions' }, reply, el('button', { onclick: send_ }, 'Reply'));
 }

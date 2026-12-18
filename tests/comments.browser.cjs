@@ -138,6 +138,21 @@ const { chromium } = require('playwright');
     assert.equal(await page.locator('.CodeMirror .rvGutter').count(), 1);   // the gutter icon on the commented line
     await clickComment();
     await wait(() => /Ada[\s\S]*Name the integral it is\?[\s\S]*The Gaussian, yes\./.test(document.querySelector('.CodeMirror .rvCard')?.innerText || ''));
+    // The card and sidebar can be open at once. Edits in either box must reach the other before sending.
+    const inlineReply = page.locator('.rvCard textarea[aria-label="Reply"]');
+    await replyBox.fill('Please keep this.');
+    assert.equal(await inlineReply.inputValue(), 'Please keep this.');
+    await inlineReply.fill('Please remove this.');
+    await page.locator('.rvCard button[aria-label="Close"]').click();
+    assert.equal(await replyBox.inputValue(), 'Please remove this.');
+    await page.locator('#reviewList button', { hasText: 'Reply' }).click();
+    await wait(() => /Please remove this[.]/.test(document.querySelector('#reviewList').textContent));
+    await redrawn(synced);
+    assert.match((await cards())[0], /Please remove this[.]/);
+    await clickComment();
+    assert.equal(await inlineReply.inputValue(), '');
+    assert.equal(await replyBox.inputValue(), '');
+
     await page.locator('.rvCard textarea[aria-label="Reply"]').fill('From the card.');
     await page.locator('.rvCard button', { hasText: 'Reply' }).click();
     await wait(() => /From the card\./.test(document.querySelector('.CodeMirror .rvCard')?.innerText || '') &&
