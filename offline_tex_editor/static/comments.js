@@ -269,6 +269,18 @@ pdfButton.onclick = async () => {
 };
 
 
+// Comments and replies typed but not sent, for Quit, which keeps the editor running for them: "a reply in main.tex".
+// A reply counts only while its thread is still there to send it to.
+function unsentComments() {
+  const out = [];
+  if (draft && $('reviewText')?.value.trim()) out.push(`a comment on ${draft.path}`);
+  for (const [id, text] of unsent) {
+    const t = threads.find(x => x.id === id);
+    if (t && text.trim()) out.push(`a reply in ${t.file}`);
+  }
+  return [...new Set(out)];
+}
+
 function cancelDraft() {
   if (!draft) return;
   draft.mark.clear(); draft = null;
@@ -491,4 +503,4 @@ $('reviewName').value = store.get('reviewName', '');
 $('reviewName').oninput = () => store.set('reviewName', $('reviewName').value.trim());
 cm.addKeyMap({ 'Ctrl-Alt-M': startComment, 'Cmd-Alt-M': startComment });
 
-Object.assign(app, { refreshComments, reviewSaved, markComments: markAll, startComment });
+Object.assign(app, { refreshComments, reviewSaved, markComments: markAll, startComment, unsentComments });

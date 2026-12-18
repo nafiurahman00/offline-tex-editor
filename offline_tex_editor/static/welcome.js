@@ -1,5 +1,5 @@
 import { applyTheme } from './themes.js';
-import { quitEditor } from './quit.js';
+import { quitEditor, stillRunning } from './quit.js';
 
 const $ = id => document.getElementById(id);
 let busy = false;
@@ -244,5 +244,5 @@ fetch('/api/project/recent').then(response => response.json()).then(({ projects 
 // Saves the files of the editor's other tabs first; a file that cannot be saved keeps the editor running.
 $('quitBtn').onclick = async () => {
   const why = await quitEditor();
-  if (why) showMessage(`The editor is still running: ${why}. Save, then quit again.`, true);
+  if (why) showMessage(stillRunning(why), true);
 };

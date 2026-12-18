@@ -1,6 +1,6 @@
 // Optional Playwright test of Quit, on the start page and in the editor, with the editor open in several tabs: every
-// tab's unsaved files are saved first, a file that cannot be saved keeps the editor running, and every tab says when
-// it has stopped. All edits use temporary folders.
+// tab's unsaved files are saved first, a file that cannot be saved or a comment not sent yet keeps the editor running,
+// and every tab says when it has stopped. All edits use temporary folders.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -65,6 +65,15 @@ const within = (promise, ms, what) => Promise.race([promise, pause(ms).then(() =
     browser = await chromium.launch({ headless: true,
       ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) });
     context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    // window.asleep = true makes a tab miss Quit's question, as a tab does that the browser has frozen in the background
+    // (headless Chrome freezes none). It still hears that the editor has stopped, as a frozen tab does once woken.
+    await context.addInitScript(() => {
+      const Channel = window.BroadcastChannel;
+      window.BroadcastChannel = class extends Channel {
+        set onmessage(f) { super.onmessage = e => { if (!(window.asleep && e.data?.type === 'quit')) f(e); }; }
+        get onmessage() { return super.onmessage; }
+      };
+    });
 
     // The start page alone: Quit stops the server, and the page says so.
     const bare = await start(port, []);
@@ -104,6 +113,40 @@ const within = (promise, ms, what) => Promise.race([promise, pause(ms).then(() =
     await second.locator('#bannerA', { hasText: 'Overwrite with mine' }).click();
     await second.waitForFunction(async () => (await import('/static/util.js')).app.unsaved().length === 0);
 
+    // Comments typed but not sent are kept too: a comment being written here, then a reply in another tab, keep the
+    // editor running, and nothing typed is lost. Once they are sent or cleared, Quit goes on (the next step).
+    const thread = path.join(root, '.comments', '20261212-0123abcd');
+    fs.mkdirSync(thread, { recursive: true });
+    fs.writeFileSync(path.join(thread, 'thread.json'), JSON.stringify({ v: 1, file: 'sections/introduction.tex', origin: 'source',
+      anchor: { quote: 'small project', prefix: 'This is a ', suffix: ' for trying the editor.', line: 3 } }));
+    fs.writeFileSync(path.join(thread, '20261212T090000000Z-0a0a.json'), JSON.stringify({ type: 'comment', author: 'Grace',
+      time: '2026-12-12T09:00:00+00:00', text: 'Small is fine.' }));
+    const reply = second.locator('#reviewList textarea[aria-label="Reply"]');
+    await second.locator('#sideTabs [data-tab="review"]').click();
+    await reply.fill('Not sent yet');
+    await first.evaluate(async () => {
+      const { app } = await import('/static/util.js'), i = app.cm.getValue().indexOf('small project');
+      app.cm.setSelection(app.cm.posFromIndex(i), app.cm.posFromIndex(i + 'small project'.length));
+      app.startComment();
+    });
+    await first.locator('#reviewText').fill('Half a thought');
+    const quitFirst = async () => {
+      await first.locator('#toolsBtn').click();
+      await first.locator('#quitBtn').click();
+      await first.waitForFunction(() => /still running/.test(document.querySelector('#status').textContent));
+      return status(first);
+    };
+    assert.equal(await quitFirst(),
+      'The editor is still running: a comment on sections/introduction.tex is not sent yet. Send or clear it, then quit again.');
+    await first.locator('#reviewDraft button', { hasText: 'Cancel' }).click();
+    await first.evaluate(() => { document.querySelector('#status').textContent = ''; });
+    assert.equal(await quitFirst(), 'The editor is still running: in another tab, a reply in sections/introduction.tex is ' +
+      'not sent yet. Send or clear it, then quit again.');
+    assert.ok(server.running, 'the editor still runs');
+    assert.equal(await reply.inputValue(), 'Not sent yet');
+    assert.equal(await reply.evaluate(box => box.readOnly), false);
+    await reply.fill('');
+
     // Quit on the start page: both editor tabs save, the second one slowly, and no tab takes edits while it does.
     await edit(first, 'sections/introduction.tex', '% again by the first tab');
     await edit(second, 'main.tex', '% again by the second tab');
@@ -116,6 +159,7 @@ const within = (promise, ms, what) => Promise.race([promise, pause(ms).then(() =
     assert.ok(server.running, 'the editor waits for the slow save');
     assert.equal(await readOnly(first), true);
     assert.equal(await readOnly(second), true);
+    assert.equal(await reply.evaluate(box => box.readOnly), true);   // no comments either
     for (const p of [welcome, first, second]) await stopped(p);
     assert.equal(await within(server.exited, 10000, 'the editor server to stop'), 0, server.output());
     assert.match(fs.readFileSync(intro, 'utf8'), /^% again by the first tab\n% saved by the first tab\n/);
@@ -144,6 +188,20 @@ const within = (promise, ms, what) => Promise.race([promise, pause(ms).then(() =
     assert.equal(fs.readFileSync(path.join(other, 'main.tex'), 'utf8'), before);
     assert.equal(await readOnly(stale), false);
     assert.ok(switched.running, 'the editor still runs');
+
+    // A tab that does not answer: Quit cannot know of its changes and stops the editor, but that tab then says they
+    // were not saved and shows them to copy, rather than say that all is saved.
+    await stale.evaluate(() => { window.asleep = true; });
+    await page.locator('#quitBtn').click();
+    for (const p of [page, stale]) await stopped(p);
+    assert.equal(await within(switched.exited, 10000, 'the editor to stop'), 0, switched.output());
+    assert.match(await page.locator('.stoppedPage').innerText(), /Your files are saved/);
+    const note = await stale.locator('.stoppedPage').innerText();
+    assert.match(note, /Changes in this tab were not saved: main\.tex\./);
+    assert.doesNotMatch(note, /Your files are saved/);
+    await stale.locator('.stoppedPage button', { hasText: 'Show them' }).click();
+    assert.ok(await stale.locator('.CodeMirror').isVisible());
+    assert.match(await stale.evaluate(async () => (await import('/static/util.js')).app.cm.getValue()), /^% not for the other project\n/);
 
     assert.deepEqual(errors, []);
     console.log('launch browser test passed');
