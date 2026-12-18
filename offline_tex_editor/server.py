@@ -10,14 +10,17 @@ are errors.
 """
 import argparse
 import base64
+import contextlib
 import difflib
 import getpass
 import gzip
+import hmac
 import io
 import json
 import mimetypes
 import os
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -1309,6 +1312,8 @@ GET_ROUTES = {
     '/api/files': lambda q: dict(zip(('files', 'assets'), project.list_files(ROOT)), dirs=project.list_dirs(ROOT),
                                  root=str(ROOT), main=MAIN),
     '/api/file': h_file,
+    # Whether this is the editor that a shortcut click is looking for (launcher.running_editor).
+    '/api/app/instance': lambda q: {'same': hmac.compare_digest(q.get('is', ''), INSTANCE)},
     '/api/mtime': lambda q: {'mtime': (lambda p: p.stat().st_mtime if p.exists() else None)(editable(q['path']))},
     '/api/status': h_status,
     '/api/settings': lambda q: settings_view(),
@@ -1541,14 +1546,47 @@ class Server(ThreadingHTTPServer):
     # On Windows SO_REUSEADDR lets two servers share a port, which would hide that the port is busy.
     allow_reuse_address = os.name != 'nt'
 
+    def __init__(self, *args, **kwargs):
+        self.busy, self.idle = 0, threading.Condition()
+        super().__init__(*args, **kwargs)
+
     def server_bind(self):
         # HTTPServer.server_bind also looks up the host's full name with socket.getfqdn, which nothing here uses. On
         # a computer without a network, or whose DNS does not answer (macOS especially), that waits for many seconds.
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
 
+    # Requests being answered, counted from the moment they are accepted, so that stopping can wait for them.
+    def process_request(self, request, client_address):
+        with self.idle:
+            self.busy += 1
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.done()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.done()
+
+    def done(self):
+        with self.idle:
+            self.busy -= 1
+            self.idle.notify_all()
+
+    def wait_idle(self, timeout):
+        """Wait until no request is being answered, for at most timeout seconds: a sync, a push or a save that was
+        running when the editor was told to stop would otherwise end halfway. False if one is still running."""
+        with self.idle:
+            return self.idle.wait_for(lambda: not self.busy, timeout)
+
 
 SERVER = None   # the running server, for /api/app/quit
+INSTANCE = secrets.token_hex(16)   # names this run of the editor, for launcher.running_editor
+STOP_WAIT = 30   # seconds that stopping waits for requests being answered
 
 
 def quit_editor():
@@ -1678,15 +1716,20 @@ def run_editor(a):
               'edit files, push with your git credentials and sync with your WebDAV password', flush=True)
     if SHELL_ESCAPE:
         print('warning: --shell-escape lets this project run programs on your computer when it compiles', flush=True)
-    if a.reuse and a.root is None and a.port is None and a.host in ('127.0.0.1', 'localhost'):
-        running = launcher.running_editor(range(DEFAULT_PORT, DEFAULT_PORT + 20))
-        if running:
-            print(f'The editor is already running: {running}', flush=True)
-            if a.open:
-                webbrowser.open(running)
-            return None
-    srv = make_server(a.host, a.port)
-    port = srv.server_address[1]
+    # An editor on a port it picked itself is the one that a click on the shortcut opens (launcher.running_editor).
+    own_port = a.port is None
+    with launcher.start_lock() if own_port else contextlib.nullcontext():
+        if a.reuse and own_port and a.root is None and a.host in ('127.0.0.1', 'localhost'):
+            running = launcher.running_editor()
+            if running:
+                print(f'The editor is already running: {running}', flush=True)
+                if a.open:
+                    webbrowser.open(running)
+                return None
+        srv = make_server(a.host, a.port)
+        port = srv.server_address[1]
+        if own_port:
+            launcher.record_running(port, INSTANCE)
     shown = 'localhost' if a.host in WILDCARD_HOSTS else (f'[{a.host}]' if ':' in a.host else a.host)
     url = f'http://{shown}:{port}/'
     if ROOT is not None and not a.no_initial_compile:
@@ -1704,10 +1747,19 @@ def run_editor(a):
     except KeyboardInterrupt:
         pass
     finally:
+        if own_port:
+            launcher.forget_running(INSTANCE)
+        srv.socket.close()   # new connections are refused at once, rather than left waiting
         ai_manager.cancel()
         proc = proc_state['proc']
         if proc is not None:
             kill_tree(proc)
+        try:
+            idle = srv.wait_idle(STOP_WAIT)
+        except KeyboardInterrupt:   # a second Ctrl+C
+            idle = False
+        if not idle:
+            print('Stopping while a request is still being answered.', flush=True)
         print('The editor has stopped.', flush=True)
 
 

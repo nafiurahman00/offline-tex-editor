@@ -79,9 +79,11 @@ offline-tex-editor --shortcut
 
 It adds Offline TeX Editor, with its icon, to the applications menu (Linux), the Start menu (Windows) or the
 Applications folder in your home folder (macOS), and to the desktop. Opening it starts the editor in the background
-and opens it in your browser, with no terminal; opening it again while it runs opens the browser on the running
-editor. Stop it with **Quit**, at the top of the start page or in the ⚙ menu. Quit first saves your files, also
-those open in the editor's other tabs; if one of them cannot be saved, the editor keeps running and says which.
+and opens it in your browser, with no terminal; opening it again while it runs (or twice at once) opens the browser
+on the running editor. That is your own editor: another user of the computer gets one of their own. Stop it with
+**Quit**, at the top of the start page or in the ⚙ menu. Quit first saves your files, also those open in the editor's
+other tabs; if one of them cannot be saved, or a review comment or reply is typed but not sent yet, the editor keeps
+running and says which. A sync, push or other request that is still running when you quit is finished first.
 Started from the shortcut, what the editor would print in a terminal goes to `editor.log` in its data folder
 (`~/.local/share/offline-tex-editor` on Linux, `~/Library/Application Support/offline-tex-editor` on macOS,
 `%LOCALAPPDATA%\offline-tex-editor` on Windows). From a clone of the source code, `./start.sh --shortcut` (or
@@ -395,7 +397,7 @@ TeX installation, so reports are welcome.
 | `--port N` | first free from 8765 | port; several projects can be open at once |
 | `--host ADDR` | `127.0.0.1` | bind address; the default is reachable only from your machine |
 | `--open` | off | open the editor in your browser |
-| `--reuse` | off | without `--root`: if an editor is already running, open that one instead of starting another (what the shortcut does) |
+| `--reuse` | off | without `--root` or `--port`: if your editor is already running, open that one instead of starting another (what the shortcut does) |
 | `--log` | off | write what the editor prints to `editor.log` in its data folder instead of the terminal (what the shortcut does) |
 | `--shortcut` | | add the shortcut with the editor's icon (see [Start it like any other app](#start-it-like-any-other-app)), then exit |
 | `--no-initial-compile` | off | skip the compile at start-up |

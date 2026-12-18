@@ -8,6 +8,7 @@ import io
 import os
 import plistlib
 import shutil
+import socket
 import stat
 import sys
 import tempfile
@@ -148,37 +149,87 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 
 
 class Running(unittest.TestCase):
-    def test_finds_only_an_editor(self):
-        editor = server.make_server('127.0.0.1', 0)
-        other = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Quiet)   # another program's web server
-        free = server.make_server('127.0.0.1', 0)
-        free_port = free.server_address[1]
-        free.server_close()
-        try:
-            for s in (editor, other):
-                threading.Thread(target=s.serve_forever, daemon=True).start()
-            e, o = editor.server_address[1], other.server_address[1]
-            self.assertEqual(launcher.running_editor([free_port, o, e]), f'http://127.0.0.1:{e}/')
-            self.assertIsNone(launcher.running_editor([free_port, o]))
-        finally:
-            for s in (editor, other):
-                s.shutdown()
-                s.server_close()
+    """A click on the shortcut opens this user's editor if it runs: the one in running.json of their data folder."""
 
-    def test_free_ports_are_not_asked(self):
-        """Asking a port where nothing listens takes two seconds on Windows: the shortcut would wait for 20 of them."""
-        free = server.make_server('127.0.0.1', 0)
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.me, self.them = base / 'me', base / 'them'   # two users' homes
+        def data_home(platform=None, env=None, home=None):
+            return Path(home or self.me) / 'data'
+        data = patch.object(launcher, 'data_home', data_home)
+        data.start()
+        self.addCleanup(data.stop)
+        self.addCleanup(self.tmp.cleanup)
+
+    def serve(self, handler=server.Handler):
+        kind = server.Server if handler is server.Handler else http.server.ThreadingHTTPServer
+        srv = kind(('127.0.0.1', 0), handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return srv.server_address[1]
+
+    def test_only_this_users_editor(self):
+        mine, theirs, other = self.serve(), self.serve(), self.serve(Quiet)   # Quiet: another program's web server
+        self.assertIsNone(launcher.running_editor())   # none recorded
+        launcher.record_running(theirs, server.INSTANCE, home=self.them)   # another user's, in their own folder
+        self.assertIsNone(launcher.running_editor())
+        launcher.record_running(mine, server.INSTANCE)
+        self.assertEqual(launcher.running_editor(), f'http://127.0.0.1:{mine}/')
+        self.assertEqual(launcher.running_editor(home=self.them), f'http://127.0.0.1:{theirs}/')
+        # Left by an editor that did not stop cleanly, on a port that another editor, or another program, has now.
+        for port in (theirs, other):
+            launcher.record_running(port, 'an earlier run')
+            self.assertIsNone(launcher.running_editor())
+        launcher.record_running(other, server.INSTANCE)
+        self.assertIsNone(launcher.running_editor())
+        raw = socket.create_server(('127.0.0.1', 0))   # a program that answers, but not in HTTP
+        self.addCleanup(raw.close)
+        threading.Thread(target=lambda: raw.accept()[0].sendall(b'hello\r\n'), daemon=True).start()
+        launcher.record_running(raw.getsockname()[1], server.INSTANCE)
+        self.assertIsNone(launcher.running_editor())
+
+    def test_free_port_is_not_asked(self):
+        """Asking a port where nothing listens takes two seconds on Windows before it is refused."""
+        free = server.Server(('127.0.0.1', 0), server.Handler)
         free_port = free.server_address[1]
         free.server_close()
         self.assertFalse(launcher.in_use(free_port))
+        launcher.record_running(free_port, server.INSTANCE)
         with patch.object(launcher.urllib.request, 'build_opener') as opener:
-            self.assertIsNone(launcher.running_editor([free_port]))
+            self.assertIsNone(launcher.running_editor())
         opener.return_value.open.assert_not_called()
-        busy = server.make_server('127.0.0.1', 0)
-        try:
-            self.assertTrue(launcher.in_use(busy.server_address[1]))
-        finally:
-            busy.server_close()
+        self.assertTrue(launcher.in_use(self.serve()))
+
+    def test_forgotten_only_by_its_own_editor(self):
+        launcher.record_running(8770, 'a later run')
+        launcher.forget_running('an earlier run')   # stopping after another editor started
+        self.assertEqual(launcher.recorded(), (8770, 'a later run'))
+        launcher.forget_running('a later run')
+        self.assertIsNone(launcher.recorded())
+        launcher.running_file().write_text('{"port": "not a number"', encoding='utf-8')
+        self.assertIsNone(launcher.recorded())
+
+    def test_two_clicks_at_once_start_one_editor(self):
+        """The second start waits until the first listens and is recorded, then finds it."""
+        order = []
+
+        def second():
+            with launcher.start_lock():
+                order.append('second looks')
+        with launcher.start_lock():
+            t = threading.Thread(target=second)
+            t.start()
+            time.sleep(0.3)
+            order.append('first is recorded')
+        t.join(5)
+        self.assertEqual(order, ['first is recorded', 'second looks'])
+        with launcher.start_lock():   # an editor that never gets going holds no one up for long
+            began = time.monotonic()
+            with launcher.start_lock(wait=0.2):
+                pass
+            self.assertLess(time.monotonic() - began, 2)
 
     def test_starts_without_looking_up_the_host_name(self):
         """socket.getfqdn, which HTTPServer calls, waits for DNS: up to half a minute on an offline Mac."""
@@ -190,21 +241,62 @@ class Running(unittest.TestCase):
         finally:
             srv.server_close()
 
-    def test_reuse_opens_the_running_one(self):
-        with patch.object(server.launcher, 'running_editor', return_value='http://127.0.0.1:8765/'), \
+    def run_main(self, args, running=None):
+        """server.main with args, without serving: what it records while it serves, and what it printed."""
+        seen = []
+        with patch.object(server.launcher, 'running_editor', return_value=running) as looked, \
                 patch.object(server, 'make_server') as make, patch.object(server.webbrowser, 'open') as browse, \
                 patch.multiple(server, ROOT=None, ALLOWED_HOSTS=set(), ANY_HOST=False, SHELL_ESCAPE=False,
-                               PROJECT_OPTIONS={}, NO_INITIAL_COMPILE=False), patch('builtins.print'):
-            self.assertIsNone(server.main(['--reuse', '--open', '--no-initial-compile']))
+                               PROJECT_OPTIONS={}, NO_INITIAL_COMPILE=False), patch('builtins.print') as out:
+            make.return_value.server_address = ('127.0.0.1', 8770)
+            make.return_value.serve_forever.side_effect = lambda: seen.append(launcher.recorded())
+            make.return_value.wait_idle.return_value = True
+            server.main([*args, '--no-initial-compile'])
+        return seen, make, looked, browse, [' '.join(map(str, c.args)) for c in out.call_args_list]
+
+    def test_reuse_opens_the_running_one(self):
+        _, make, _, browse, _ = self.run_main(['--reuse', '--open'], running='http://127.0.0.1:8765/')
         make.assert_not_called()
         browse.assert_called_once_with('http://127.0.0.1:8765/')
         # with a project, or a port, of its own: never someone else's editor
-        with patch.object(server.launcher, 'running_editor') as running, patch.object(server, 'make_server') as make, \
-                patch.multiple(server, ROOT=None, ALLOWED_HOSTS=set(), ANY_HOST=False, SHELL_ESCAPE=False,
-                               PROJECT_OPTIONS={}, NO_INITIAL_COMPILE=False), patch('builtins.print'):
-            make.return_value.server_address = ('127.0.0.1', 8770)
-            server.main(['--reuse', '--port', '8770', '--no-initial-compile'])
-            running.assert_not_called()
+        _, make, looked, _, _ = self.run_main(['--reuse', '--port', '8770'])
+        looked.assert_not_called()
+        make.assert_called_once()
+
+    def test_recorded_while_it_runs(self):
+        seen, make, _, _, printed = self.run_main(['--reuse'])
+        self.assertEqual(seen, [(8770, server.INSTANCE)])
+        self.assertIsNone(launcher.recorded())   # forgotten once stopped
+        make.return_value.wait_idle.assert_called_once_with(server.STOP_WAIT)
+        self.assertEqual(printed[-1], 'The editor has stopped.')
+        seen, *_ = self.run_main(['--port', '8770'])   # a port of its own: a test, or a second editor on purpose
+        self.assertEqual(seen, [None])
+
+    def test_stopping_waits_for_requests_being_answered(self):
+        """A sync or a push that was running when Quit was pressed is not cut off halfway."""
+        class Slow(Quiet):
+            def do_GET(self):
+                time.sleep(0.5)
+                self.send_response(200)
+                self.send_header('Content-Length', '2')
+                self.end_headers()
+                self.wfile.write(b'ok')
+        srv = server.Server(('127.0.0.1', 0), Slow)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        got = []
+        url = f'http://127.0.0.1:{srv.server_address[1]}/'
+        client = threading.Thread(target=lambda: got.append(urllib.request.urlopen(url, timeout=5).read()))
+        client.start()
+        for _ in range(200):
+            if srv.busy:
+                break
+            time.sleep(0.01)
+        srv.shutdown()
+        srv.socket.close()
+        self.assertTrue(srv.wait_idle(5))
+        client.join(5)
+        self.assertEqual(got, [b'ok'])
+        self.assertEqual(srv.busy, 0)
 
 
 class LogFile(unittest.TestCase):
@@ -261,11 +353,27 @@ class LogFile(unittest.TestCase):
         self.assertEqual(log.read_text(encoding='utf-8').splitlines()[1:], ['second', 'to stderr too'])
         self.assertIn('first', log.with_name('editor.log.1').read_text(encoding='utf-8'))
 
+    def test_not_started_again_under_a_running_editor(self):
+        """A second click while the editor runs, which writes to this log: it is not moved to editor.log.1."""
+        log = self.without_a_console('first')
+        with open(log, 'a', encoding='utf-8') as f:
+            f.write('x' * launcher.LOG_LIMIT)
+        srv = server.Server(('127.0.0.1', 0), server.Handler)
+        try:
+            launcher.record_running(srv.server_address[1], server.INSTANCE, home=self.home)
+            self.without_a_console('second')
+        finally:
+            srv.server_close()
+        self.assertFalse(log.with_name('editor.log.1').exists())
+        self.assertEqual(log.read_text(encoding='utf-8').splitlines()[-2:], ['second', 'to stderr too'])
+
 
 class Endpoints(ServerCase):
     def test_quit(self):
         self.assertEqual(self.request('POST', '/api/app/quit', body='{}', headers={'Content-Type': 'text/plain'})[0], 403)
         self.assertEqual(self.post('/api/app/quit', headers={'Origin': 'https://other.test'})[0], 403)
+        self.assertEqual(self.get(f'/api/app/instance?is={server.INSTANCE}')[1], {'same': True})
+        self.assertEqual(self.get('/api/app/instance?is=another')[1], {'same': False})
         with patch.object(server, 'ROOT', None):   # also from the start page
             code, data, _ = self.post('/api/app/quit')
         self.assertEqual((code, data), (200, {'stopping': True}))

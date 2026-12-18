@@ -3,11 +3,14 @@
 - create_shortcut: a shortcut with the editor's icon that starts it and opens it in the browser. On Linux, a desktop
   entry in the applications menu (and on the desktop); on Windows, a shortcut in the Start menu and on the desktop,
   started with pythonw so no console window stays open; on macOS, an app in ~/Applications.
-- running_editor: the address of an editor that is already running, so that a second click on the shortcut opens it
-  instead of starting another one.
+- running_editor: the address of this user's editor if it is already running, so that a second click on the shortcut
+  opens it instead of starting another one. start_lock makes two clicks at once start one editor.
 - log_to_file: a shortcut has no terminal to show what the editor prints (under pythonw, sys.stdout and sys.stderr
   are even None), so it goes to editor.log in the user data folder.
 """
+import contextlib
+import http.client
+import json
 import os
 import plistlib
 import re
@@ -16,6 +19,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -203,19 +207,98 @@ def in_use(port, host='127.0.0.1'):
     return False
 
 
-def running_editor(ports, host='127.0.0.1'):
-    """The address of an Offline TeX Editor already listening on one of these ports, or None."""
+# ---------- one editor for each user ----------
+# An editor that picked its own port (from 8765) writes it to running.json in the user data folder, with a random name
+# for this run. A click on the shortcut opens the editor named there, and never one that another user of the computer
+# runs on another of those ports: that one would show their files.
+
+def running_file(home=None):
+    return data_home(home=home) / 'running.json'
+
+
+def record_running(port, instance, home=None):
+    """Write down the editor that has just started listening on port. Without it, a click starts another editor."""
+    path = running_file(home)
+    tmp = path.with_name(f'.running-{os.getpid()}.tmp')
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps({'port': port, 'instance': instance}), encoding='utf-8')
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def forget_running(instance, home=None):
+    """Remove the record of this editor, which is stopping, unless another editor has written its own since."""
+    r = recorded(home)
+    if r is not None and r[1] == instance:
+        with contextlib.suppress(OSError):
+            running_file(home).unlink()
+
+
+def recorded(home=None):
+    """(port, name of the run) of this user's editor, as it wrote them when it started, or None."""
+    try:
+        r = json.loads(running_file(home).read_text(encoding='utf-8'))
+        return int(r['port']), str(r['instance'])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def running_editor(home=None, host='127.0.0.1'):
+    """The address of this user's editor if it is running, or None."""
+    r = recorded(home)
+    if r is None or not in_use(r[0], host):
+        return None
+    port, instance = r
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # never through a proxy
-    for port in ports:
-        if not in_use(port, host):
-            continue
-        try:
-            with opener.open(f'http://{host}:{port}/api/project/status', timeout=2) as r:
-                if r.headers.get('Server', '').startswith('OfflineTeXEditor/'):
-                    return f'http://{host}:{port}/'
-        except (OSError, ValueError):
-            continue
+    try:
+        with opener.open(f'http://{host}:{port}/api/app/instance?is={urllib.parse.quote(instance, safe="")}',
+                         timeout=2) as res:
+            if res.headers.get('Server', '').startswith('OfflineTeXEditor/') and json.load(res).get('same') is True:
+                return f'http://{host}:{port}/'
+    except (OSError, ValueError, AttributeError, http.client.HTTPException):   # also a program that is no web server
+        pass
     return None
+
+
+def _lock(f, on):
+    """Lock the open file f (or unlock it); False when another process has it locked."""
+    try:
+        if os.name == 'nt':
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK if on else msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB if on else fcntl.LOCK_UN)
+        return True
+    except OSError:
+        return False
+
+
+@contextlib.contextmanager
+def start_lock(home=None, wait=30):
+    """Held from looking for a running editor until this one listens and is recorded, so that two clicks at once, or a
+    second one while the first editor is starting, start one editor. After wait seconds, it goes on without."""
+    try:
+        path = data_home(home=home) / 'start.lock'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        f = open(path, 'a+b')
+    except OSError:
+        yield
+        return
+    with f:
+        deadline = time.monotonic() + wait
+        locked = _lock(f, True)
+        while not locked and time.monotonic() < deadline:
+            time.sleep(0.05)
+            locked = _lock(f, True)
+        try:
+            yield
+        finally:
+            if locked:
+                _lock(f, False)
 
 
 # ---------- without a console ----------
@@ -230,10 +313,11 @@ def log_to_file(home=None, always=False):
         return None
     log = data_home(home=home) / 'editor.log'
     log.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        if log.stat().st_size > LOG_LIMIT:
+    r = recorded(home)
+    try:   # not while this user's editor runs, which writes to it: its output would go to editor.log.1, then nowhere
+        if log.stat().st_size > LOG_LIMIT and not (r and in_use(r[0])):
             log.replace(log.with_name('editor.log.1'))
-    except OSError:   # no log yet, or another editor has it open (Windows)
+    except OSError:   # no log yet, or another program has it open (Windows)
         pass
     f = open(log, 'a', encoding='utf-8', buffering=1)
     print(f'--- {time.strftime("%Y-%m-%d %H:%M:%S")} Offline TeX Editor {__version__}', file=f)
