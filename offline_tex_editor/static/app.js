@@ -4,6 +4,7 @@ import './editor.js';
 import './findbar.js';
 import './complete.js';
 import './mathpreview.js';
+import './comments.js';
 import './files.js';
 import './diffview.js';
 import './compile.js';
@@ -31,6 +32,7 @@ export function showTab(t) {
   if (t === 'git') app.gitRefresh(false);
   if (t === 'dav') app.davOpen();
   if (t === 'outline') app.refreshOutline();
+  if (t === 'review') app.refreshComments();
   if (t === 'ai') app.aiOpen();
 }
 document.querySelectorAll('#sideTabs button').forEach(b => { b.onclick = () => showTab(b.dataset.tab); });
@@ -41,10 +43,10 @@ const afterSave = debounce(() => {
   app.gitSoon(); app.davSoon(); app.refreshCompletions(); app.refreshMacros();
   if (!$('outlinePane').hidden) app.refreshOutline();
 }, 600);
-app.onSaved = afterSave;
-app.filesChanged = () => { afterSave(); app.refreshSettings(); };
+app.onSaved = path => { afterSave(); app.reviewSaved(path); };
+app.filesChanged = () => { afterSave(); app.refreshSettings(); app.refreshComments(); };
 app.onCursor = () => app.markCurrentSection();
-app.onFileOpened = () => { app.markCurrentSection(); };
+app.onFileOpened = () => { app.markCurrentSection(); app.markComments(); };
 
 // ---------- keyboard ----------
 document.addEventListener('keydown', e => {
@@ -66,6 +68,7 @@ document.addEventListener('keydown', e => {
   const pdfShown = app.loadPdf();   // the PDF needs none of the rest: show it while the files and tabs load
   await app.loadFiles();
   await app.restoreTabs(project.main);
+  app.refreshComments();
   showTab(store.get('sideTab', 'files'));
   app.refreshSettings(); app.refreshCompletions(); app.gitRefresh(false); app.davRefresh();
   const s = await api('/api/status');

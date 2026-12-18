@@ -276,6 +276,30 @@ TeX installation, so reports are welcome.
   followed on both sides, and two files on the server whose names differ only in case are left out, with a message
   asking to rename one (on Linux they are synced, with a warning for teammates on the other systems)
 
+**Review comments**
+- Comment on any part of the text: select it and press Ctrl/Cmd+Alt+M (or **Comment on selection** in the Review
+  panel). Without a selection, the comment is on the line of the cursor. Commented text is underlined, and an icon
+  beside the line numbers marks the line
+- Click commented text, or its icon, to open the thread right there: read and reply, resolve it with ✓, and close it
+  with ✕ or Esc. Moving the cursor in with the keyboard never opens it over what you are writing
+- Comment on the PDF too, for co-authors who read rather than edit: select text in the preview and press **Comment**.
+  SyncTeX finds that text in the source, so the comment sits on the same words there, also when the source adds
+  markup or a `\ref` between them. When the source does not have the words as written (math, a macro, the date
+  `\maketitle` prints), the comment is on their whole line, and the draft and the thread say so and quote the
+  words selected in the PDF. Open threads are marked in the PDF's margin; click a marker to open the thread at its
+  text
+- The **Review** panel lists the threads by file and line, with a filter for open, resolved and all; ✓ resolves or
+  reopens a thread and the bin deletes it. Click a thread's place to select its text. Your name, filled in from git,
+  is kept in this browser
+- A comment stays with its text when lines are added or changed around it, also when the file is changed by a
+  teammate or another program. When the commented text itself is rewritten or deleted, the thread is listed under
+  "Text changed or removed", with the text it was on
+- Comments are files in the project's hidden `.comments/` folder, so they travel with the project: WebDAV syncs them,
+  and git keeps them when you commit them. Each comment, reply or change is a file of its own that is never changed
+  afterwards, so teammates commenting at the same time never conflict. Deleted comments go to
+  `build/.editor-trash/`. The folder is not shown in the file list, and the downloaded .zip files leave it out.
+  WebDAV syncs only the comments' own files from it: anything else put in `.comments/` stays on that computer
+
 ## What's new
 
 ### 0.5.0 (2026-12-10)
@@ -563,6 +587,7 @@ opening a source file, double-clicking the PDF, or showing an edit conflict reve
 | Ctrl+H, Cmd+Option+F | Find and replace in the file |
 | Enter, Shift+Enter | Next and previous match (also F3 and Ctrl/Cmd+G) |
 | Ctrl/Cmd+Shift+F | Search and replace in all files |
+| Ctrl/Cmd+Alt+M | Comment on the selected text |
 
 ## Security
 
