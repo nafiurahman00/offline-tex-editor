@@ -99,7 +99,9 @@ def read_source(p):
 
 
 def write_source(p, text, encoding='utf-8'):
-    p.write_bytes(text.encode(encoding if encoding in ('utf-8', 'latin-1') else 'utf-8'))
+    raw = text.encode(encoding if encoding in ('utf-8', 'latin-1') else 'utf-8')
+    p.write_bytes(raw)
+    return raw
 
 
 def trash(root, p, stamp=None):

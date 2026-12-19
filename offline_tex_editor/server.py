@@ -14,6 +14,7 @@ import contextlib
 import difflib
 import getpass
 import gzip
+import hashlib
 import hmac
 import io
 import json
@@ -862,23 +863,40 @@ def h_replace(b):
 
 # ---------- HTTP ----------
 
+def same_project(b):
+    """Refuse a change from a page that shows another project, such as a tab left open on the previous one."""
+    if b.get('root') != str(ROOT):
+        raise Conflict({'error': 'this page shows another project: reload it to see the one that is open now',
+                        'reload': True})
+
+
 def h_file(q):
-    p = editable(q['path'])
-    text, enc, eol = project.read_source(p)
-    return {'path': q['path'], 'content': text, 'mtime': p.stat().st_mtime, 'encoding': enc, 'eol': eol}
+    # Return the project and version of the very file we read, even if another tab is switching projects or saving.
+    with project_lock, fs_lock:
+        p = editable(q['path'])
+        text, enc, eol = project.read_source(p)
+        return {'root': str(ROOT), 'path': q['path'], 'content': text, 'mtime': p.stat().st_mtime,
+                'version': hashlib.sha256(text.encode(enc)).hexdigest(), 'encoding': enc, 'eol': eol}
 
 
 def h_save(b):
-    p = editable(b['path'])
-    on_disk = p.stat().st_mtime if p.exists() else None
-    if b.get('mtime') and on_disk and abs(on_disk - b['mtime']) > 1e-6 and not b.get('force'):
-        raise Conflict({'error': 'changed on disk since you opened it', 'mtime': on_disk})
-    p.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        project.write_source(p, b['content'], b.get('encoding', 'utf-8'))
-    except UnicodeEncodeError as e:
-        raise UserError(f'cannot save as {b.get("encoding")}: {e.reason}. Remove the characters it cannot hold.')
-    return {'mtime': p.stat().st_mtime}
+    # Quit can send saves from several tabs at once. Check and write under the same locks so a project switch or
+    # a second save cannot intervene. The content version catches writes with identical filesystem timestamps.
+    with project_lock, fs_lock:
+        if 'root' in b:   # older clients only send the modification time
+            same_project(b)
+        p = editable(b['path'])
+        on_disk = p.stat().st_mtime if p.exists() else None
+        if not b.get('force') and on_disk is not None:
+            if ((b.get('mtime') is not None and abs(on_disk - b['mtime']) > 1e-6) or
+                    ('version' in b and b['version'] != hashlib.sha256(p.read_bytes()).hexdigest())):
+                raise Conflict({'error': 'changed on disk since you opened it', 'mtime': on_disk})
+        p.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            written = project.write_source(p, b['content'], b.get('encoding', 'utf-8'))
+        except UnicodeEncodeError as e:
+            raise UserError(f'cannot save as {b.get("encoding")}: {e.reason}. Remove the characters it cannot hold.')
+        return {'mtime': p.stat().st_mtime, 'version': hashlib.sha256(written).hexdigest()}
 
 
 def h_status(q):
@@ -899,13 +917,6 @@ def h_outline(q):
 
 
 # ---------- review comments ----------
-
-def same_project(b):
-    """Refuse a change from a page that shows another project, such as a tab left open on the previous one."""
-    if b.get('root') != str(ROOT):
-        raise Conflict({'error': 'this page shows another project: reload it to see the one that is open now',
-                        'reload': True})
-
 
 def default_author():
     """The name to sign review comments with, from git (user.name), or None."""

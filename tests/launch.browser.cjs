@@ -173,12 +173,29 @@ const within = (promise, ms, what) => Promise.race([promise, pause(ms).then(() =
     const one = path.join(tmp, 'one'), other = path.join(tmp, 'other');
     for (const folder of [one, other]) fs.cpSync(path.join(repo, 'example'), folder, { recursive: true });
     const before = fs.readFileSync(path.join(one, 'main.tex'), 'utf8');
+    // Both copies have the same content and timestamp, so only the project check can distinguish them.
+    for (const folder of [one, other]) fs.utimesSync(path.join(folder, 'main.tex'), 1700000000, 1700000000);
     const switched = await start(port + 2, ['--root', one]);
     const stale = await editor(switched.url);
     await edit(stale, 'main.tex', '% not for the other project');
     page = await open(switched.url + '/welcome');
-    assert.equal(await page.evaluate(async folder => (await fetch('/api/project/folder', { method: 'POST',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: folder }) })).status, other), 200);
+    // Switch after Quit checks the project but before the actual write. The server must reject the stale save
+    // without offering to overwrite a file in the new project.
+    await stale.route('**/api/file', async route => {
+      if (route.request().method() === 'POST') {
+        const response = await page.request.post(switched.url + '/api/project/folder', { data: { path: other } });
+        assert.equal(response.status(), 200);
+      }
+      await route.continue();
+    });
+    await page.locator('#quitBtn').click();
+    await page.waitForFunction(() => /still running/.test(document.querySelector('#message').textContent));
+    assert.match(await status(stale), /main\.tex not saved: another project is open/);
+    assert.equal(await stale.locator('#bannerA').isVisible(), false);
+    assert.deepEqual(await stale.evaluate(async () => (await import('/static/util.js')).app.unsaved()), ['main.tex']);
+    await page.evaluate(() => { document.querySelector('#message').textContent = ''; });
+
+    // On retry the other project is already open, so Quit can explain which project to reopen.
     await page.locator('#quitBtn').click();
     await page.waitForFunction(() => /still running/.test(document.querySelector('#message').textContent));
     assert.equal(await page.locator('#message').innerText(),
