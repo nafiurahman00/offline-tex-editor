@@ -52,6 +52,8 @@ function showGrammar(g) {
 }
 
 async function reloadPage() {
+  const comments = unsentComments();   // reloading would lose them, as quitting would
+  if (comments.length) return setStatus(`not reloaded: ${notSent(comments)}`, 'err');
   if (await app.saveAll()) location.reload();
   else setStatus('not reloaded: an open file could not be saved', 'err');
 }
@@ -80,7 +82,7 @@ $('shellChk').onchange = async () => {
     $('shellChk').checked = false;
     return;
   }
-  if (await change({ shell_escape: on }, on ? 'shell escape on for this project' : 'shell escape off')) app.compile();
+  if (await change({ shell_escape: on, root: project.root }, on ? 'shell escape on for this project' : 'shell escape off')) app.compile();
 };
 $('spellChk').checked = store.get('spellcheck', false);
 
@@ -112,6 +114,7 @@ Object.assign(app, { refreshSettings, openTools, closeTools });
 // Quit saves every open file, here and in the editor's other tabs; a file that cannot be saved, or a comment not sent
 // yet, keeps the editor running.
 const unsentComments = () => app.unsentComments?.() || [];
+const notSent = comments => `${listed(comments)} ${comments.length > 1 ? 'are' : 'is'} not sent yet`;
 const listed = items => items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items.at(-1)}` : items[0];
 
 onQuit({
@@ -131,7 +134,7 @@ onQuit({
       if (!(await app.saveAll())) return `${app.unsaved().join(', ') || files.join(', ')} could not be saved`;
     }
     const comments = unsentComments();
-    return !comments.length || `${listed(comments)} ${comments.length > 1 ? 'are' : 'is'} not sent yet`;
+    return !comments.length || notSent(comments);
   },
   hold(on) {   // no edits, and no comments, while the editor may be stopping
     app.cm.setOption('readOnly', on);

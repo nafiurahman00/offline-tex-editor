@@ -6,8 +6,9 @@
 - running_editor: the address of this user's editor if it is already running, so that a second click on the shortcut
   opens it instead of starting another one. start_lock makes two clicks at once start one editor.
 - add_tex_to_path: programs started from a shortcut, or before the computer was restarted after installing TeX,
-  often have a PATH without the TeX distribution. When latexmk is not on the PATH, the usual places of TeX Live,
-  MiKTeX and MacTeX are added (on Windows, also the PATH that installers saved in the registry since).
+  often have a PATH without the TeX distribution. When latexmk or the TeX engines are not on the PATH, the usual
+  places of TeX Live, MiKTeX and MacTeX are added (on Windows, also the PATH that installers saved in the registry
+  since).
 - tex_status: what is missing to compile, for the setup card.
 - log_to_file: a shortcut has no terminal to show what the editor prints (under pythonw, sys.stdout and sys.stderr
   are even None), so it goes to editor.log in the user data folder.
@@ -38,7 +39,8 @@ APP = 'Offline TeX Editor'
 ID = 'offline-tex-editor'
 ICONS = Path(__file__).resolve().parent / 'static'
 ARGS = ['-m', 'offline_tex_editor', '--open', '--reuse', '--log']
-preferences_lock = threading.Lock()
+ENGINES = ('pdflatex', 'xelatex', 'lualatex')
+preferences_lock = threading.RLock()
 
 
 def system(platform=None):
@@ -353,8 +355,8 @@ def registry_path():
 
 
 def add_tex_to_path(platform=None, env=None, folders=None):
-    """When latexmk is not on the PATH, add a folder that has it (and, on Windows, one with Perl, which MiKTeX's latexmk
-    needs). Changes env (os.environ by default); returns the folders added."""
+    """When latexmk is not on the PATH, add a folder that has it; the same for the TeX engines (and, on Windows, for
+    Perl, which MiKTeX's latexmk needs). Changes env (os.environ by default); returns the folders added."""
     env = os.environ if env is None else env
     kind = system(platform)
     if folders is None:
@@ -367,14 +369,15 @@ def add_tex_to_path(platform=None, env=None, folders=None):
     sep = ';' if kind == 'windows' else ':'
     added = []
 
-    def find(name):
-        return shutil.which(name, path=env.get('PATH', ''))
+    def find(*names):
+        return any(shutil.which(name, path=env.get('PATH', '')) for name in names)
 
-    for tool in ('latexmk', 'perl') if kind == 'windows' else ('latexmk',):
-        if find(tool):
+    # latexmk can be there without TeX, as a package of its own. Any engine will do: some systems split them up too.
+    for tool in ('latexmk', 'pdflatex', 'perl') if kind == 'windows' else ('latexmk', 'pdflatex'):
+        if find(*(ENGINES if tool == 'pdflatex' else (tool,))):
             continue
         for folder in folders:
-            if folder and os.path.isfile(os.path.join(folder, exe(tool, platform))):
+            if folder and shutil.which(exe(tool, platform), path=folder):
                 env['PATH'] = folder + sep + env.get('PATH', '') if env.get('PATH') else folder
                 added.append(folder)
                 break
@@ -382,17 +385,20 @@ def add_tex_to_path(platform=None, env=None, folders=None):
 
 
 def tex_status(platform=None, env=None):
-    """{'system', 'ready', 'missing': [...]}: what is missing to compile. Looks in the usual places first."""
+    """{'system', 'ready', 'missing': [...]}: whether documents can be compiled, and which programs are missing (also
+    pdflatex beside another engine, and synctex, without which they still compile). Looks in the usual places first."""
     env = os.environ if env is None else env
     add_tex_to_path(platform, env)
     path = env.get('PATH', '')
-    found = {t: shutil.which(t, path=path) for t in ('latexmk', 'pdflatex', 'synctex', 'perl')}
+    found = {t: shutil.which(t, path=path) for t in ('latexmk', *ENGINES, 'synctex', 'perl')}
     missing = [t for t in ('latexmk', 'pdflatex', 'synctex') if not found[t]]
+    ready = bool(found['latexmk'] and any(found[t] for t in ENGINES))
     kind = system(platform)
     # MiKTeX's latexmk is a Perl script; TeX Live for Windows brings its own Perl.
     if kind == 'windows' and found['latexmk'] and 'miktex' in found['latexmk'].lower() and not found['perl']:
         missing.append('perl')
-    return {'system': kind, 'ready': not missing, 'missing': missing}
+        ready = False
+    return {'system': kind, 'ready': ready, 'missing': missing}
 
 
 # ---------- without a console ----------
@@ -440,7 +446,7 @@ def save_preferences(**changes):
         prefs = {**load_preferences(), **changes}
         path = preferences_file()
         path.parent.mkdir(parents=True, exist_ok=True)
-        temp = path.with_suffix('.tmp')
+        temp = path.with_name(f'.preferences-{os.getpid()}.tmp')
         temp.write_text(json.dumps(prefs, indent=2) + '\n', encoding='utf-8')
         temp.replace(path)
         return prefs
@@ -457,5 +463,6 @@ def shell_escape_allowed(root):
 
 def allow_shell_escape(root, on):
     root = str(Path(root).resolve())
-    roots = [r for r in shell_escape_projects() if r != root]
-    save_preferences(shell_escape_projects=roots + [root] if on else roots)
+    with preferences_lock:   # from reading the list to writing it, or a change made meanwhile would be lost
+        roots = [r for r in shell_escape_projects() if r != root]
+        save_preferences(shell_escape_projects=roots + [root] if on else roots)

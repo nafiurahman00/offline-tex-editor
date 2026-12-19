@@ -58,6 +58,12 @@ const within = (promise, ms, what) => Promise.race([promise, pause(ms).then(() =
     app.cm.focus(); app.cm.setCursor({ line: 0, ch: 0 }); app.cm.replaceSelection(line + '\n');
     return app.unsaved();
   }, [file, line]);
+  // Select the first place where a file says quote, and start a comment on it.
+  const comment = (page, quote) => page.evaluate(async quote => {
+    const { app } = await import('/static/util.js'), i = app.cm.getValue().indexOf(quote);
+    app.cm.setSelection(app.cm.posFromIndex(i), app.cm.posFromIndex(i + quote.length));
+    app.startComment();
+  }, quote);
   const readOnly = page => page.evaluate(async () => (await import('/static/util.js')).app.cm.getOption('readOnly'));
   const stopped = page => page.waitForFunction(() => document.body.classList.contains('stopped'), null, { timeout: 15000 });
   const status = page => page.locator('#status').innerText();
@@ -139,6 +145,14 @@ const within = (promise, ms, what) => Promise.race([promise, pause(ms).then(() =
       await first.locator('#grammarChk').check();
       await first.locator('#grammarNote').filter({ hasText: 'Reload the page to show the Grammar panel' }).waitFor();
       assert.equal(prefs().grammar, true);
+      // not while a comment is typed but not sent, which reloading would lose
+      await comment(first, 'documentclass');
+      await first.locator('#reviewText').fill('Half a thought');
+      await first.locator('#grammarNote button').click();
+      await first.locator('#status', { hasText: 'not reloaded: a comment on main.tex is not sent yet' }).waitFor();
+      assert.equal(await first.locator('#reviewText').inputValue(), 'Half a thought');
+      await first.locator('#reviewDraft button', { hasText: 'Cancel' }).click();
+      await first.locator('#toolsBtn').click();
       await Promise.all([first.waitForNavigation(), first.locator('#grammarNote button').click()]);
       await first.waitForFunction(async () => (await import('/static/util.js')).state.current === 'main.tex');
       await first.locator('#grammarTab').waitFor();
@@ -188,11 +202,7 @@ const within = (promise, ms, what) => Promise.race([promise, pause(ms).then(() =
     const reply = second.locator('#reviewList textarea[aria-label="Reply"]');
     await second.locator('#sideTabs [data-tab="review"]').click();
     await reply.fill('Not sent yet');
-    await first.evaluate(async () => {
-      const { app } = await import('/static/util.js'), i = app.cm.getValue().indexOf('small project');
-      app.cm.setSelection(app.cm.posFromIndex(i), app.cm.posFromIndex(i + 'small project'.length));
-      app.startComment();
-    });
+    await comment(first, 'small project');
     await first.locator('#reviewText').fill('Half a thought');
     const quitFirst = async () => {
       await first.locator('#toolsBtn').click();
@@ -269,6 +279,15 @@ const within = (promise, ms, what) => Promise.race([promise, pause(ms).then(() =
     assert.equal(fs.readFileSync(path.join(other, 'main.tex'), 'utf8'), before);
     assert.equal(await readOnly(stale), false);
     assert.ok(switched.running, 'the editor still runs');
+
+    // Allowing shell escape there is an answer about that tab's project, so it must not apply to the open one.
+    await stale.locator('#toolsBtn').click();
+    stale.once('dialog', dialog => dialog.accept());
+    await stale.locator('#shellChk').click();
+    await stale.locator('#status', { hasText: 'this page shows another project' }).waitFor();
+    assert.deepEqual(prefs().shell_escape_projects, []);
+    assert.equal((await (await fetch(switched.url + '/api/settings')).json()).shell_escape, false);
+    await stale.locator('#toolsBtn').click();
 
     // A tab that does not answer: Quit cannot know of its changes and stops the editor, but that tab then says they
     // were not saved and shows them to copy, rather than say that all is saved.

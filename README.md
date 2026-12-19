@@ -486,7 +486,8 @@ of the editor, clone the checker into the same parent folder and run `./start.sh
 `.\start.cmd --grammar`); nothing needs to be installed. Without `--grammar`, the editor runs on its own.
 
 Instead of `--grammar`, you can tick **Check grammar on this computer** in the ⚙ menu: it takes effect at once
-(reload the page to see the Grammar panel) and is remembered the next time the editor starts.
+(reload the page to see the Grammar panel) and is remembered the next time the editor starts. If the checker cannot
+start then, the editor opens without it and prints why (to `editor.log` when started from the shortcut).
 
 Open **Grammar** with the **A with a checkmark** icon on the left. **Check now** checks the open file, unsaved edits
 included; **Check project** checks the project's `.tex` files. Click a suggestion to select its text, then apply its
@@ -631,7 +632,8 @@ The editor is meant for one person on their own machine. It has no login, so:
 - Compiling runs `latexmk`, which reads the project's `.latexmkrc` (Perl code); `--shell-escape` lets the document
   run programs. Only compile projects you trust, as with any LaTeX toolchain. **Allow shell escape for this
   project** in the ⚙ menu asks first, applies to that project folder only, and is stored in your user data folder,
-  so a project you open (from Git, WebDAV, a ZIP or GitHub) cannot turn it on by itself.
+  so a project you open (from Git, WebDAV, a ZIP or GitHub) cannot turn it on by itself. Nor does a new project that
+  gets the folder of a deleted one have it.
 
 To report a security problem privately, see
 [Contact](https://offline-tex-editor.github.io/#contact).
