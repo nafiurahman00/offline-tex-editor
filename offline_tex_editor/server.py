@@ -10,14 +10,18 @@ are errors.
 """
 import argparse
 import base64
+import contextlib
 import difflib
 import getpass
 import gzip
+import hashlib
+import hmac
 import io
 import json
 import mimetypes
 import os
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -34,7 +38,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, quote, urlparse, urlsplit
 
-from . import __version__, ai, gitapi, github, grammar, latexlog, launcher, project, webdav
+from . import __version__, ai, comments, gitapi, github, grammar, latexlog, launcher, project, webdav
 
 HERE = Path(__file__).resolve().parent
 STATIC = {'static': HERE / 'static', 'vendor': HERE / 'vendor'}
@@ -892,23 +896,40 @@ def h_replace(b):
 
 # ---------- HTTP ----------
 
+def same_project(b):
+    """Refuse a change from a page that shows another project, such as a tab left open on the previous one."""
+    if b.get('root') != str(ROOT):
+        raise Conflict({'error': 'this page shows another project: reload it to see the one that is open now',
+                        'reload': True})
+
+
 def h_file(q):
-    p = editable(q['path'])
-    text, enc, eol = project.read_source(p)
-    return {'path': q['path'], 'content': text, 'mtime': p.stat().st_mtime, 'encoding': enc, 'eol': eol}
+    # Return the project and version of the very file we read, even if another tab is switching projects or saving.
+    with project_lock, fs_lock:
+        p = editable(q['path'])
+        text, enc, eol = project.read_source(p)
+        return {'root': str(ROOT), 'path': q['path'], 'content': text, 'mtime': p.stat().st_mtime,
+                'version': hashlib.sha256(text.encode(enc)).hexdigest(), 'encoding': enc, 'eol': eol}
 
 
 def h_save(b):
-    p = editable(b['path'])
-    on_disk = p.stat().st_mtime if p.exists() else None
-    if b.get('mtime') and on_disk and abs(on_disk - b['mtime']) > 1e-6 and not b.get('force'):
-        raise Conflict({'error': 'changed on disk since you opened it', 'mtime': on_disk})
-    p.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        project.write_source(p, b['content'], b.get('encoding', 'utf-8'))
-    except UnicodeEncodeError as e:
-        raise UserError(f'cannot save as {b.get("encoding")}: {e.reason}. Remove the characters it cannot hold.')
-    return {'mtime': p.stat().st_mtime}
+    # Quit can send saves from several tabs at once. Check and write under the same locks so a project switch or
+    # a second save cannot intervene. The content version catches writes with identical filesystem timestamps.
+    with project_lock, fs_lock:
+        if 'root' in b:   # older clients only send the modification time
+            same_project(b)
+        p = editable(b['path'])
+        on_disk = p.stat().st_mtime if p.exists() else None
+        if not b.get('force') and on_disk is not None:
+            if ((b.get('mtime') is not None and abs(on_disk - b['mtime']) > 1e-6) or
+                    ('version' in b and b['version'] != hashlib.sha256(p.read_bytes()).hexdigest())):
+                raise Conflict({'error': 'changed on disk since you opened it', 'mtime': on_disk})
+        p.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            written = project.write_source(p, b['content'], b.get('encoding', 'utf-8'))
+        except UnicodeEncodeError as e:
+            raise UserError(f'cannot save as {b.get("encoding")}: {e.reason}. Remove the characters it cannot hold.')
+        return {'mtime': p.stat().st_mtime, 'version': hashlib.sha256(written).hexdigest()}
 
 
 def h_status(q):
@@ -926,6 +947,81 @@ def h_compile(b):
 def h_outline(q):
     entries, includes = project.outline(ROOT, MAIN)
     return {'main': MAIN, 'entries': entries, 'includes': includes}
+
+
+# ---------- review comments ----------
+
+def default_author():
+    """The name to sign review comments with, from git (user.name), or None."""
+    if shutil.which('git') is None:
+        return None
+    try:
+        p = subprocess.run(['git', 'config', 'user.name'], cwd=ROOT, capture_output=True, text=True,
+                           encoding='utf-8', errors='replace', timeout=5, env=gitapi.ENV)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return p.stdout.strip()[:comments.MAX_AUTHOR] or None
+
+
+def comment_author(b):
+    return comments.text_field(b.get('author'), 'your name', comments.MAX_AUTHOR).strip()
+
+
+def h_comments(q):
+    return {'root': str(ROOT), 'threads': comments.threads(ROOT, safe), 'author': default_author()}
+
+
+def h_comment_new(b):
+    same_project(b)
+    rel = b.get('file')
+    if not isinstance(rel, str) or not rel:
+        raise UserError('choose the file to comment on')
+    p = editable(rel)
+    if not p.is_file():
+        raise FileNotFoundError(f'{rel} is not in the project')
+    anchor = comments.anchor_field(b.get('anchor'))
+    text = comments.text_field(b.get('text'), 'the comment', comments.MAX_TEXT)
+    author = comment_author(b)
+    origin = b.get('origin', 'source')
+    if origin not in comments.ORIGINS:
+        raise UserError('a comment is made on the source or on the PDF')
+    pdf = comments.pdf_field(b.get('pdf')) if origin == 'pdf' else None
+    with fs_lock:
+        return comments.create(ROOT, rel_of(p), anchor, text, author, safe, origin, pdf)
+
+
+def h_comment_reply(b):
+    same_project(b)
+    text = comments.text_field(b.get('text'), 'the reply', comments.MAX_TEXT)
+    author = comment_author(b)
+    with fs_lock:
+        comments.add(ROOT, b.get('thread'), 'comment', author, safe, text=text)
+        return comments.load(ROOT, b['thread'], safe)
+
+
+def h_comment_status(b):
+    same_project(b)
+    if not isinstance(b.get('resolved'), bool):
+        raise UserError('say whether the thread is resolved')
+    author = comment_author(b)
+    with fs_lock:
+        comments.add(ROOT, b.get('thread'), 'resolve' if b['resolved'] else 'reopen', author, safe)
+        return comments.load(ROOT, b['thread'], safe)
+
+
+def h_comment_anchor(b):
+    same_project(b)
+    anchor = comments.anchor_field(b.get('anchor'))
+    author = comment_author(b)
+    with fs_lock:
+        comments.add(ROOT, b.get('thread'), 'anchor', author, safe, anchor=anchor)
+        return comments.load(ROOT, b['thread'], safe)
+
+
+def h_comment_delete(b):
+    same_project(b)
+    with fs_lock:
+        return comments.delete(ROOT, b.get('thread'), safe, b.get('comment'))
 
 
 def h_labels(q):
@@ -1261,6 +1357,8 @@ GET_ROUTES = {
     '/api/files': lambda q: dict(zip(('files', 'assets'), project.list_files(ROOT)), dirs=project.list_dirs(ROOT),
                                  root=str(ROOT), main=MAIN),
     '/api/file': h_file,
+    # Whether this is the editor that a shortcut click is looking for (launcher.running_editor).
+    '/api/app/instance': lambda q: {'same': hmac.compare_digest(q.get('is', ''), INSTANCE)},
     '/api/mtime': lambda q: {'mtime': (lambda p: p.stat().st_mtime if p.exists() else None)(editable(q['path']))},
     '/api/status': h_status,
     '/api/settings': lambda q: settings_view(),
@@ -1270,6 +1368,7 @@ GET_ROUTES = {
     '/api/search': h_search,
     '/api/outline': h_outline,
     '/api/labels': h_labels,
+    '/api/comments': h_comments,
     '/api/macros': lambda q: {'macros': project.math_macros(ROOT, list_files())},
     '/api/wordcount': lambda q: word_count(),
     '/api/check': lambda q: submission_check(),
@@ -1284,6 +1383,11 @@ POST_ROUTES = {
     '/api/ai/request': h_ai_request,
     '/api/ai/cancel': lambda b: ai_manager.cancel(ai.string(b.get('id'), 'request id', 80)),
     '/api/file': h_save,
+    '/api/comments/new': h_comment_new,
+    '/api/comments/reply': h_comment_reply,
+    '/api/comments/status': h_comment_status,
+    '/api/comments/anchor': h_comment_anchor,
+    '/api/comments/delete': h_comment_delete,
     '/api/compile': h_compile,
     '/api/compile/stop': lambda b: stop_compile(),
     '/api/settings': update_settings,
@@ -1487,14 +1591,47 @@ class Server(ThreadingHTTPServer):
     # On Windows SO_REUSEADDR lets two servers share a port, which would hide that the port is busy.
     allow_reuse_address = os.name != 'nt'
 
+    def __init__(self, *args, **kwargs):
+        self.busy, self.idle = 0, threading.Condition()
+        super().__init__(*args, **kwargs)
+
     def server_bind(self):
         # HTTPServer.server_bind also looks up the host's full name with socket.getfqdn, which nothing here uses. On
         # a computer without a network, or whose DNS does not answer (macOS especially), that waits for many seconds.
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
 
+    # Requests being answered, counted from the moment they are accepted, so that stopping can wait for them.
+    def process_request(self, request, client_address):
+        with self.idle:
+            self.busy += 1
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.done()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.done()
+
+    def done(self):
+        with self.idle:
+            self.busy -= 1
+            self.idle.notify_all()
+
+    def wait_idle(self, timeout):
+        """Wait until no request is being answered, for at most timeout seconds: a sync, a push or a save that was
+        running when the editor was told to stop would otherwise end halfway. False if one is still running."""
+        with self.idle:
+            return self.idle.wait_for(lambda: not self.busy, timeout)
+
 
 SERVER = None   # the running server, for /api/app/quit
+INSTANCE = secrets.token_hex(16)   # names this run of the editor, for launcher.running_editor
+STOP_WAIT = 30   # seconds that stopping waits for requests being answered
 
 
 def quit_editor():
@@ -1631,15 +1768,20 @@ def run_editor(a):
               'edit files, push with your git credentials and sync with your WebDAV password', flush=True)
     if SHELL_ESCAPE:
         print('warning: --shell-escape lets this project run programs on your computer when it compiles', flush=True)
-    if a.reuse and a.root is None and a.port is None and a.host in ('127.0.0.1', 'localhost'):
-        running = launcher.running_editor(range(DEFAULT_PORT, DEFAULT_PORT + 20))
-        if running:
-            print(f'The editor is already running: {running}', flush=True)
-            if a.open:
-                webbrowser.open(running)
-            return None
-    srv = make_server(a.host, a.port)
-    port = srv.server_address[1]
+    # An editor on a port it picked itself is the one that a click on the shortcut opens (launcher.running_editor).
+    own_port = a.port is None
+    with launcher.start_lock() if own_port else contextlib.nullcontext():
+        if a.reuse and own_port and a.root is None and a.host in ('127.0.0.1', 'localhost'):
+            running = launcher.running_editor()
+            if running:
+                print(f'The editor is already running: {running}', flush=True)
+                if a.open:
+                    webbrowser.open(running)
+                return None
+        srv = make_server(a.host, a.port)
+        port = srv.server_address[1]
+        if own_port:
+            launcher.record_running(port, INSTANCE)
     shown = 'localhost' if a.host in WILDCARD_HOSTS else (f'[{a.host}]' if ':' in a.host else a.host)
     url = f'http://{shown}:{port}/'
     if ROOT is not None and not a.no_initial_compile:
@@ -1657,10 +1799,19 @@ def run_editor(a):
     except KeyboardInterrupt:
         pass
     finally:
+        if own_port:
+            launcher.forget_running(INSTANCE)
+        srv.socket.close()   # new connections are refused at once, rather than left waiting
         ai_manager.cancel()
         proc = proc_state['proc']
         if proc is not None:
             kill_tree(proc)
+        try:
+            idle = srv.wait_idle(STOP_WAIT)
+        except KeyboardInterrupt:   # a second Ctrl+C
+            idle = False
+        if not idle:
+            print('Stopping while a request is still being answered.', flush=True)
         print('The editor has stopped.', flush=True)
 
 

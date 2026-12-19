@@ -94,7 +94,16 @@ function showStopped() {
   const main = document.createElement('main');
   main.className = 'stoppedPage';
   const line = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
-  main.append(...[icon, line('h1', 'Offline TeX Editor has stopped'), line('p', 'Your files are saved. You can close this tab.'),
+  // A tab that did not answer the quit (the browser had put it to sleep, say) still has its changes: say so, and let
+  // them be copied, rather than say that everything is saved.
+  const left = page.unsaved();
+  const show = Object.assign(document.createElement('button'), { textContent: 'Show them',
+    onclick: () => { main.remove(); document.body.classList.remove('stopped'); } });
+  main.append(...[icon, line('h1', 'Offline TeX Editor has stopped'),
+    ...(left.length ? [line('p', `Changes in this tab were not saved: ${left.join(', ')}. This tab did not answer when the ` +
+                                 'editor was quit, as happens when the browser has put a tab to sleep.'),
+                       line('p', 'Copy them before you close this tab.'), show]
+                    : [line('p', 'Your files are saved. You can close this tab.')]),
     line('p', 'To start it again, open Offline TeX Editor from its shortcut, or run offline-tex-editor.')].filter(Boolean));
   document.body.classList.add('stopped');
   document.body.append(main);
@@ -127,6 +136,12 @@ export async function quitEditor() {
   } finally {
     quitting = false;
   }
+}
+
+// What Quit says when the editor is still running: why, and what to do about it.
+export function stillRunning(why) {
+  const todo = / are not sent yet/.test(why) ? 'Send or clear them' : / is not sent yet/.test(why) ? 'Send or clear it' : 'Save';
+  return `The editor is still running: ${why}. ${todo}, then quit again.`;
 }
 
 if (channel) channel.onmessage = ({ data: message }) => {

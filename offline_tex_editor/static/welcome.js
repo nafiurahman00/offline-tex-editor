@@ -1,5 +1,5 @@
 import { applyTheme } from './themes.js';
-import { quitEditor } from './quit.js';
+import { quitEditor, stillRunning } from './quit.js';
 import { texSetup } from './setup.js';
 
 const $ = id => document.getElementById(id);
@@ -247,5 +247,5 @@ texSetup($('texSetup'));
 // Saves the files of the editor's other tabs first; a file that cannot be saved keeps the editor running.
 $('quitBtn').onclick = async () => {
   const why = await quitEditor();
-  if (why) showMessage(`The editor is still running: ${why}. Save, then quit again.`, true);
+  if (why) showMessage(stillRunning(why), true);
 };

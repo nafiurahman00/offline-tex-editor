@@ -89,8 +89,8 @@ jobs:
 
   shortcut:
     # On a real Windows, macOS and Linux: make the shortcut of the installed editor, open it the way a click does, and
-    # check that the editor starts with no terminal, that opening it again reuses it, that it writes editor.log and
-    # that Quit stops it (tests/shortcut_check.py).
+    # check that the editor starts with no terminal (one editor, also when opened twice at once), that opening it again
+    # reuses it, that it writes editor.log and that Quit stops it (tests/shortcut_check.py).
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:

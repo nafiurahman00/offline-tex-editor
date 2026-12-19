@@ -1,6 +1,7 @@
 """Make the shortcut on this computer and open it the way a click does, for the shortcut job of the tests workflow:
 
-- the editor starts (from the installed package, with no terminal) and answers on 127.0.0.1:8765;
+- the editor starts (from the installed package, with no terminal) and answers on 127.0.0.1:8765, also when the
+  shortcut is opened twice at once;
 - opening the shortcut again opens the running editor instead of starting another one;
 - what it prints goes to editor.log in the user data folder;
 - Quit stops it.
@@ -45,7 +46,16 @@ def log_text():
 
 def editors():
     """The ports on which an Offline TeX Editor answers."""
-    return [p for p in PORTS if launcher.running_editor([p])]
+    found = []
+    for port in PORTS:
+        if launcher.in_use(port):
+            try:
+                with LOCAL.open(f'http://127.0.0.1:{port}/api/project/status', timeout=2) as r:
+                    if r.headers.get('Server', '').startswith('OfflineTeXEditor/'):
+                        found.append(port)
+            except (OSError, ValueError):
+                pass
+    return found
 
 
 def powershell(script, **env):
@@ -102,15 +112,20 @@ def main():
     assert made and all(p.exists() for p in made), made
     shortcut = check_shortcut(made)
 
+    click(shortcut)   # twice at once, as an impatient double-click on a launcher does
     click(shortcut)
     port, = wait('the editor started from the shortcut', editors, 60)
     print(f'The editor answers on port {port}')
+    assert launcher.recorded() and launcher.recorded()[0] == port, f'running.json: {launcher.recorded()}'
     with LOCAL.open(f'http://127.0.0.1:{port}/', timeout=10) as r:
         assert b'Welcome' in r.read(), 'the start page'
     wait('the start-up message in editor.log', lambda: 'No project selected' in log_text(), 30)
 
+    time.sleep(3)
+    assert editors() == [port], f'two clicks at once started two editors: {editors()}'
+    reused = log_text().count('already running')   # 1 where the second click started Python too (not on macOS)
     click(shortcut)   # again, while it runs
-    wait('the second start in editor.log', lambda: 'already running' in log_text(), 60)
+    wait('the next start in editor.log', lambda: log_text().count('already running') > reused, 60)
     time.sleep(3)
     assert editors() == [port], f'a second editor started: {editors()}'
     print('Opening it again reused the running editor')
@@ -121,6 +136,7 @@ def main():
         assert json.load(r) == {'stopping': True}
     wait('the editor to stop after Quit', lambda: not editors(), 30)
     wait('"The editor has stopped." in editor.log', lambda: 'The editor has stopped.' in log_text(), 30)
+    assert launcher.recorded() is None, 'running.json is left behind'
     text = log_text()
     print(f'Quit stopped it\n--- editor.log:\n{text}')
     assert text.startswith('--- ') and 'Traceback' not in text, 'editor.log'
