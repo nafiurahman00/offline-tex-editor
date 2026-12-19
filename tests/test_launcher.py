@@ -1,0 +1,392 @@
+"""Tests for starting the editor without a terminal (offline_tex_editor/launcher.py, --shortcut, --reuse, the log file
+and Quit). Standard library only:
+
+    python3 -m unittest discover -s tests -v
+"""
+import http.server
+import io
+import os
+import plistlib
+import shutil
+import socket
+import stat
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.request
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from offline_tex_editor import launcher, server  # noqa: E402
+from test_server import ServerCase  # noqa: E402
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+def executable(path, text='#!/bin/sh\n'):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return path
+
+
+class Shortcuts(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name).resolve() / 'home dir'
+        self.home.mkdir()
+        # a home of its own for xdg-user-dir, gio and update-desktop-database too
+        self.env = {'HOME': str(self.home), 'XDG_CONFIG_HOME': str(self.home / '.config'), 'PATH': os.environ['PATH'],
+                    'XDG_DATA_HOME': str(self.home / '.local' / 'share')}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_what_the_shortcut_runs(self):
+        python, args, workdir = launcher.launch('/usr/bin/python3', 'linux')
+        self.assertEqual((python, args), (Path('/usr/bin/python3'), ['-m', 'offline_tex_editor', '--open', '--reuse', '--log']))
+        self.assertEqual(workdir, REPO)   # from a source checkout, python -m finds the package there
+        # on Windows, pythonw, so that no console window stays open
+        bin_dir = self.home / 'Python313'
+        for name in ('python.exe', 'pythonw.exe'):
+            executable(bin_dir / name)
+        self.assertEqual(launcher.launch(bin_dir / 'python.exe', 'win32')[0], bin_dir / 'pythonw.exe')
+        (bin_dir / 'pythonw.exe').unlink()
+        self.assertEqual(launcher.launch(bin_dir / 'python.exe', 'win32')[0], bin_dir / 'python.exe')
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX paths, which Windows would write with backslashes')
+    def test_desktop_entry_quoting(self):
+        self.assertEqual(launcher.desktop_arg('/usr/bin/python3'), '/usr/bin/python3')
+        self.assertEqual(launcher.desktop_arg('/home/a b/python'), '"/home/a b/python"')
+        self.assertEqual(launcher.desktop_arg('/x/$HOME`"'), '"/x/\\\\$HOME\\\\`\\\\""')
+        self.assertEqual(launcher.desktop_arg('100%'), '100%%')
+        self.assertEqual(launcher.desktop_arg('--open'), '--open')
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX paths, which Windows would write with backslashes')
+    def test_linux(self):
+        (self.home / 'Desktop').mkdir()
+        made = launcher.create_shortcut('linux', python='/opt/py env/bin/python3', home=self.home, env=self.env)
+        menu = self.home / '.local/share/applications/offline-tex-editor.desktop'
+        self.assertEqual(made, [menu, self.home / 'Desktop' / 'offline-tex-editor.desktop'])
+        entry = menu.read_text()
+        self.assertIn('\nName=Offline TeX Editor\n', entry)
+        self.assertIn('\nExec="/opt/py env/bin/python3" -m offline_tex_editor --open --reuse --log\n', entry)
+        self.assertIn(f'\nPath={REPO}\n', entry)
+        self.assertIn('\nTerminal=false\n', entry)
+        icon = self.home / '.local/share/icons/hicolor/256x256/apps/offline-tex-editor.png'
+        self.assertIn(f'\nIcon={icon}\n', entry)
+        self.assertEqual(icon.read_bytes(), (REPO / 'offline_tex_editor/static/app-icon.png').read_bytes())
+        self.assertTrue((self.home / '.local/share/icons/hicolor/scalable/apps/offline-tex-editor.svg').is_file())
+        on_desktop = made[1]
+        self.assertEqual(on_desktop.read_text(), entry)
+        self.assertTrue(os.access(on_desktop, os.X_OK))
+        # again: the same files, rewritten; and with no desktop folder, the menu entry only
+        shutil.rmtree(self.home / 'Desktop')
+        self.assertEqual(launcher.create_shortcut('linux', python='/usr/bin/python3', home=self.home, env=self.env), [menu])
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX paths, which Windows would write with backslashes')
+    def test_macos(self):
+        made = launcher.create_shortcut('darwin', python="/Users/o'neil/py/bin/python3", home=self.home, env=self.env)
+        app = self.home / 'Applications' / 'Offline TeX Editor.app'
+        self.assertEqual(made, [app])
+        with open(app / 'Contents/Info.plist', 'rb') as f:
+            info = plistlib.load(f)
+        self.assertEqual((info['CFBundleExecutable'], info['CFBundleIconFile'], info['LSUIElement']),
+                         ('offline-tex-editor', 'app-icon', True))
+        self.assertTrue((app / 'Contents/Resources/app-icon.icns').is_file())
+        script = app / 'Contents/MacOS/offline-tex-editor'
+        self.assertTrue(os.access(script, os.X_OK))
+        text = script.read_text()
+        self.assertIn('/usr/libexec/path_helper -s', text)   # MacTeX's folder, which apps do not get
+        self.assertIn(f"cd '{REPO}' || exit 1\n", text)
+        self.assertIn("\n'/Users/o'\\''neil/py/bin/python3' '-m' 'offline_tex_editor' '--open' '--reuse' '--log' "
+                      "</dev/null >/dev/null 2>&1 &\n", text)   # the app ends at once, so a second click starts it again
+
+    def test_windows(self):
+        bin_dir = self.home / 'Python313'
+        for name in ('python.exe', 'pythonw.exe'):
+            executable(bin_dir / name)
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append((cmd, kw['env']))
+            return type('Done', (), {'returncode': 0, 'stdout': 'C:\\Start\\Offline TeX Editor.lnk\r\nC:\\Desk\\Offline TeX Editor.lnk\r\n', 'stderr': ''})()
+
+        with patch.object(launcher.shutil, 'which', return_value='C:\\pwsh\\powershell.exe'), \
+                patch.object(launcher.subprocess, 'run', run):
+            made = launcher.create_shortcut('win32', python=bin_dir / 'python.exe', home=self.home, env=self.env)
+        self.assertEqual(made, [Path('C:\\Start\\Offline TeX Editor.lnk'), Path('C:\\Desk\\Offline TeX Editor.lnk')])
+        (cmd, env), = calls
+        self.assertEqual(cmd[:2], ['C:\\pwsh\\powershell.exe', '-NoProfile'])
+        self.assertNotIn(str(bin_dir), cmd[-1])   # paths go in the environment, never into the script
+        self.assertEqual((env['OTE_TARGET'], env['OTE_ARGS'], env['OTE_DIR'], env['OTE_DESKTOP']),
+                         (str(bin_dir / 'pythonw.exe'), '-m offline_tex_editor --open --reuse --log', str(REPO), '1'))
+        self.assertTrue(env['OTE_ICON'].endswith('app-icon.ico'))
+        with patch.object(launcher.shutil, 'which', return_value=None):
+            with self.assertRaises(OSError):
+                launcher.create_shortcut('win32', python=bin_dir / 'python.exe', home=self.home, env=self.env)
+
+    def test_the_command_line_option(self):
+        with patch.object(server.launcher, 'create_shortcut', return_value=[Path('/a/b.desktop')]) as make, \
+                patch('builtins.print') as out:
+            self.assertIsNone(server.main(['--shortcut']))
+        make.assert_called_once_with()
+        self.assertIn(str(Path('/a/b.desktop')), out.call_args[0][0])
+        with patch.object(server.launcher, 'create_shortcut', side_effect=OSError('PowerShell is needed')):
+            with self.assertRaises(SystemExit) as e:
+                server.main(['--shortcut'])
+        self.assertIn('PowerShell is needed', str(e.exception))
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+
+class Running(unittest.TestCase):
+    """A click on the shortcut opens this user's editor if it runs: the one in running.json of their data folder."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.me, self.them = base / 'me', base / 'them'   # two users' homes
+        def data_home(platform=None, env=None, home=None):
+            return Path(home or self.me) / 'data'
+        data = patch.object(launcher, 'data_home', data_home)
+        data.start()
+        self.addCleanup(data.stop)
+        self.addCleanup(self.tmp.cleanup)
+
+    def serve(self, handler=server.Handler):
+        kind = server.Server if handler is server.Handler else http.server.ThreadingHTTPServer
+        srv = kind(('127.0.0.1', 0), handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return srv.server_address[1]
+
+    def test_only_this_users_editor(self):
+        mine, theirs, other = self.serve(), self.serve(), self.serve(Quiet)   # Quiet: another program's web server
+        self.assertIsNone(launcher.running_editor())   # none recorded
+        launcher.record_running(theirs, server.INSTANCE, home=self.them)   # another user's, in their own folder
+        self.assertIsNone(launcher.running_editor())
+        launcher.record_running(mine, server.INSTANCE)
+        self.assertEqual(launcher.running_editor(), f'http://127.0.0.1:{mine}/')
+        self.assertEqual(launcher.running_editor(home=self.them), f'http://127.0.0.1:{theirs}/')
+        # Left by an editor that did not stop cleanly, on a port that another editor, or another program, has now.
+        for port in (theirs, other):
+            launcher.record_running(port, 'an earlier run')
+            self.assertIsNone(launcher.running_editor())
+        launcher.record_running(other, server.INSTANCE)
+        self.assertIsNone(launcher.running_editor())
+        raw = socket.create_server(('127.0.0.1', 0))   # a program that answers, but not in HTTP
+        self.addCleanup(raw.close)
+        threading.Thread(target=lambda: raw.accept()[0].sendall(b'hello\r\n'), daemon=True).start()
+        launcher.record_running(raw.getsockname()[1], server.INSTANCE)
+        self.assertIsNone(launcher.running_editor())
+
+    def test_free_port_is_not_asked(self):
+        """Asking a port where nothing listens takes two seconds on Windows before it is refused."""
+        free = server.Server(('127.0.0.1', 0), server.Handler)
+        free_port = free.server_address[1]
+        free.server_close()
+        self.assertFalse(launcher.in_use(free_port))
+        launcher.record_running(free_port, server.INSTANCE)
+        with patch.object(launcher.urllib.request, 'build_opener') as opener:
+            self.assertIsNone(launcher.running_editor())
+        opener.return_value.open.assert_not_called()
+        self.assertTrue(launcher.in_use(self.serve()))
+
+    def test_forgotten_only_by_its_own_editor(self):
+        launcher.record_running(8770, 'a later run')
+        launcher.forget_running('an earlier run')   # stopping after another editor started
+        self.assertEqual(launcher.recorded(), (8770, 'a later run'))
+        launcher.forget_running('a later run')
+        self.assertIsNone(launcher.recorded())
+        launcher.running_file().write_text('{"port": "not a number"', encoding='utf-8')
+        self.assertIsNone(launcher.recorded())
+
+    def test_two_clicks_at_once_start_one_editor(self):
+        """The second start waits until the first listens and is recorded, then finds it."""
+        order = []
+
+        def second():
+            with launcher.start_lock():
+                order.append('second looks')
+        with launcher.start_lock():
+            t = threading.Thread(target=second)
+            t.start()
+            time.sleep(0.3)
+            order.append('first is recorded')
+        t.join(5)
+        self.assertEqual(order, ['first is recorded', 'second looks'])
+        with launcher.start_lock():   # an editor that never gets going holds no one up for long
+            began = time.monotonic()
+            with launcher.start_lock(wait=0.2):
+                pass
+            self.assertLess(time.monotonic() - began, 2)
+
+    def test_starts_without_looking_up_the_host_name(self):
+        """socket.getfqdn, which HTTPServer calls, waits for DNS: up to half a minute on an offline Mac."""
+        with patch.object(server.socket, 'getfqdn', side_effect=AssertionError('looked up the host name')):
+            srv = server.make_server('127.0.0.1', 0)
+        try:
+            self.assertEqual(srv.server_name, '127.0.0.1')
+            self.assertEqual(srv.server_port, srv.server_address[1])
+        finally:
+            srv.server_close()
+
+    def run_main(self, args, running=None):
+        """server.main with args, without serving: what it records while it serves, and what it printed."""
+        seen = []
+        with patch.object(server.launcher, 'running_editor', return_value=running) as looked, \
+                patch.object(server, 'make_server') as make, patch.object(server.webbrowser, 'open') as browse, \
+                patch.multiple(server, ROOT=None, ALLOWED_HOSTS=set(), ANY_HOST=False, SHELL_ESCAPE=False,
+                               PROJECT_OPTIONS={}, NO_INITIAL_COMPILE=False), patch('builtins.print') as out:
+            make.return_value.server_address = ('127.0.0.1', 8770)
+            make.return_value.serve_forever.side_effect = lambda: seen.append(launcher.recorded())
+            make.return_value.wait_idle.return_value = True
+            server.main([*args, '--no-initial-compile'])
+        return seen, make, looked, browse, [' '.join(map(str, c.args)) for c in out.call_args_list]
+
+    def test_reuse_opens_the_running_one(self):
+        _, make, _, browse, _ = self.run_main(['--reuse', '--open'], running='http://127.0.0.1:8765/')
+        make.assert_not_called()
+        browse.assert_called_once_with('http://127.0.0.1:8765/')
+        # with a project, or a port, of its own: never someone else's editor
+        _, make, looked, _, _ = self.run_main(['--reuse', '--port', '8770'])
+        looked.assert_not_called()
+        make.assert_called_once()
+
+    def test_recorded_while_it_runs(self):
+        seen, make, _, _, printed = self.run_main(['--reuse'])
+        self.assertEqual(seen, [(8770, server.INSTANCE)])
+        self.assertIsNone(launcher.recorded())   # forgotten once stopped
+        make.return_value.wait_idle.assert_called_once_with(server.STOP_WAIT)
+        self.assertEqual(printed[-1], 'The editor has stopped.')
+        seen, *_ = self.run_main(['--port', '8770'])   # a port of its own: a test, or a second editor on purpose
+        self.assertEqual(seen, [None])
+
+    def test_stopping_waits_for_requests_being_answered(self):
+        """A sync or a push that was running when Quit was pressed is not cut off halfway."""
+        class Slow(Quiet):
+            def do_GET(self):
+                time.sleep(0.5)
+                self.send_response(200)
+                self.send_header('Content-Length', '2')
+                self.end_headers()
+                self.wfile.write(b'ok')
+        srv = server.Server(('127.0.0.1', 0), Slow)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        got = []
+        url = f'http://127.0.0.1:{srv.server_address[1]}/'
+        client = threading.Thread(target=lambda: got.append(urllib.request.urlopen(url, timeout=5).read()))
+        client.start()
+        for _ in range(200):
+            if srv.busy:
+                break
+            time.sleep(0.01)
+        srv.shutdown()
+        srv.socket.close()
+        self.assertTrue(srv.wait_idle(5))
+        client.join(5)
+        self.assertEqual(got, [b'ok'])
+        self.assertEqual(srv.busy, 0)
+
+
+class LogFile(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+        self.env = patch.dict(os.environ, {'XDG_DATA_HOME': self.tmp.name, 'LOCALAPPDATA': self.tmp.name})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def without_a_console(self, text):
+        with patch.object(sys, 'stdout', None), patch.object(sys, 'stderr', None):
+            log = launcher.log_to_file(home=self.home)
+            print(text)
+            print('to stderr too', file=sys.stderr)
+            sys.stdout.close()
+        return log
+
+    def test_without_a_console(self):
+        log = self.without_a_console('hello from pythonw')
+        self.assertEqual(log, launcher.data_home(home=self.home) / 'editor.log')
+        lines = log.read_text(encoding='utf-8').splitlines()
+        self.assertRegex(lines[0], r'^--- \d{4}-\d\d-\d\d \d\d:\d\d:\d\d Offline TeX Editor ')
+        self.assertEqual(lines[1:], ['hello from pythonw', 'to stderr too'])
+        self.without_a_console('started again')   # added to the end
+        self.assertEqual(log.read_text(encoding='utf-8').splitlines()[-2:], ['started again', 'to stderr too'])
+        self.assertIsNone(launcher.log_to_file())   # with a console: nothing to do
+
+    def test_always(self):
+        """--log, which the shortcut passes: also when there is somewhere to write (macOS and Linux)."""
+        console = io.StringIO()
+        with patch.object(sys, 'stdout', console), patch.object(sys, 'stderr', console):
+            log = launcher.log_to_file(home=self.home, always=True)
+            print('into the log')
+            sys.stdout.close()
+        self.assertEqual(console.getvalue(), '')
+        self.assertEqual(log.read_text(encoding='utf-8').splitlines()[1:], ['into the log'])
+        with patch.object(server.launcher, 'log_to_file') as log_to_file, \
+                patch.object(server.launcher, 'create_shortcut', return_value=[]), patch('builtins.print'):
+            server.main(['--shortcut'])
+            log_to_file.assert_called_once_with(always=False)
+            log_to_file.reset_mock()
+            server.main(['--shortcut', '--log'])
+            log_to_file.assert_called_once_with(always=True)
+
+    def test_kept_small(self):
+        log = self.without_a_console('first')
+        with open(log, 'a', encoding='utf-8') as f:
+            f.write('x' * launcher.LOG_LIMIT)
+        self.without_a_console('second')
+        self.assertEqual(log.read_text(encoding='utf-8').splitlines()[1:], ['second', 'to stderr too'])
+        self.assertIn('first', log.with_name('editor.log.1').read_text(encoding='utf-8'))
+
+    def test_not_started_again_under_a_running_editor(self):
+        """A second click while the editor runs, which writes to this log: it is not moved to editor.log.1."""
+        log = self.without_a_console('first')
+        with open(log, 'a', encoding='utf-8') as f:
+            f.write('x' * launcher.LOG_LIMIT)
+        srv = server.Server(('127.0.0.1', 0), server.Handler)
+        try:
+            launcher.record_running(srv.server_address[1], server.INSTANCE, home=self.home)
+            self.without_a_console('second')
+        finally:
+            srv.server_close()
+        self.assertFalse(log.with_name('editor.log.1').exists())
+        self.assertEqual(log.read_text(encoding='utf-8').splitlines()[-2:], ['second', 'to stderr too'])
+
+
+class Endpoints(ServerCase):
+    def test_quit(self):
+        self.assertEqual(self.request('POST', '/api/app/quit', body='{}', headers={'Content-Type': 'text/plain'})[0], 403)
+        self.assertEqual(self.post('/api/app/quit', headers={'Origin': 'https://other.test'})[0], 403)
+        self.assertEqual(self.get(f'/api/app/instance?is={server.INSTANCE}')[1], {'same': True})
+        self.assertEqual(self.get('/api/app/instance?is=another')[1], {'same': False})
+        with patch.object(server, 'ROOT', None):   # also from the start page
+            code, data, _ = self.post('/api/app/quit')
+        self.assertEqual((code, data), (200, {'stopping': True}))
+        url = f'http://127.0.0.1:{self.port}/api/project/status'
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(url, timeout=1).close()
+            except OSError:
+                break
+            time.sleep(0.1)
+        else:
+            self.fail('the server is still answering')
+
+
+if __name__ == '__main__':
+    unittest.main()

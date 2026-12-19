@@ -1,5 +1,6 @@
 // The ⚙ popover: main document, engine, compile only one chapter, draft mode, spell check, word count, shortcuts.
 import { $, el, app, state, project, api, post, setStatus, store } from './util.js';
+import { onQuit, quitEditor, stillRunning } from './quit.js';
 
 const SOURCES = {
   default: 'the default. To use XeLaTeX or LuaLaTeX, put "% !TEX program = xelatex" (or lualatex) on the first line of the main file.',
@@ -70,3 +71,38 @@ $('toolsBtn').onclick = () => $('tools').hidden ? openTools() : closeTools();
 document.addEventListener('mousedown', e => { if (!$('tools').hidden && !$('tools').contains(e.target) && e.target !== $('toolsBtn')) closeTools(); });
 
 Object.assign(app, { refreshSettings, openTools, closeTools });
+
+// Quit saves every open file, here and in the editor's other tabs; a file that cannot be saved, or a comment not sent
+// yet, keeps the editor running.
+const unsentComments = () => app.unsentComments?.() || [];
+const listed = items => items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items.at(-1)}` : items[0];
+
+onQuit({
+  // Comments not sent yet count too: they are typed text that stopping the editor would lose.
+  unsaved: () => [...app.unsaved(), ...unsentComments()],
+  async save() {
+    const files = app.unsaved();
+    if (files.length) {
+      // Another tab may have opened another project since: these files must not be written into that one.
+      const now = await api('/api/project/status');
+      if (!now.ok) return 'the editor server did not answer';
+      const name = project.root.split(/[\\/]/).filter(Boolean).pop() || 'this project';
+      if (now.root !== project.root) {
+        setStatus(`${files.join(', ')} not saved: ${name} is no longer the project open in the editor`, 'err');
+        return `${files.join(', ')} of ${name} could not be saved, since another project is open now`;
+      }
+      if (!(await app.saveAll())) return `${app.unsaved().join(', ') || files.join(', ')} could not be saved`;
+    }
+    const comments = unsentComments();
+    return !comments.length || `${listed(comments)} ${comments.length > 1 ? 'are' : 'is'} not sent yet`;
+  },
+  hold(on) {   // no edits, and no comments, while the editor may be stopping
+    app.cm.setOption('readOnly', on);
+    for (const box of document.querySelectorAll('#reviewDraft textarea, #reviewList textarea, .rvCard textarea')) box.readOnly = on;
+  },
+});
+$('quitBtn').onclick = async () => {
+  closeTools();
+  const why = await quitEditor();
+  if (why) setStatus(stillRunning(why), 'err');
+};
