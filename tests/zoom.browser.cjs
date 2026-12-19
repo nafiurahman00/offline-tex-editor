@@ -12,11 +12,14 @@ const { chromium } = require('playwright');
 (async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ote-zoom-'));
   const body = Array.from({ length: 12 }, (_, i) => `Page ${i + 1} text.${i === 1 || i === 9 ? ' The needle is here.' : ''}`);
-  fs.writeFileSync(path.join(root, 'main.tex'),
-    ['\\documentclass{article}', '\\begin{document}', body.join('\n\\newpage\n'), '\\end{document}'].join('\n'));
   fs.mkdirSync(path.join(root, 'build'));
-  execFileSync('pdflatex', ['-interaction=nonstopmode', '-halt-on-error', '-synctex=1', '-output-directory=build', 'main.tex'],
-    { cwd: root });
+  const typeset = () => {
+    fs.writeFileSync(path.join(root, 'main.tex'),
+      ['\\documentclass{article}', '\\begin{document}', body.join('\n\\newpage\n'), '\\end{document}'].join('\n'));
+    execFileSync('pdflatex', ['-interaction=nonstopmode', '-halt-on-error', '-synctex=1', '-output-directory=build', 'main.tex'],
+      { cwd: root });
+  };
+  typeset();
   const port = process.env.ZOOM_TEST_PORT || '9023', url = `http://127.0.0.1:${port}`;
   const server = spawn('python3', ['-m', 'offline_tex_editor', '--root', root, '--port', port, '--no-initial-compile', '--no-ai'],
     { cwd: path.resolve(__dirname, '..'), stdio: ['ignore', 'pipe', 'pipe'] });
@@ -276,13 +279,23 @@ const { chromium } = require('playwright');
     assert.ok(Math.abs(await firstWidth() / fitted - 1.168) < 0.01, `width ${await firstWidth()} vs ${fitted}`);
     sameSpot(await spotAt(x, y), middle, 'zoomed while the PDF loaded');
 
+    // A page added at the end does not move the view either.
+    await scrollTo(2500); await settled();
+    const kept = await spotAt(x, y);
+    body.push('Page 13 text.'); typeset();
+    await reload();
+    await wait(() => document.querySelector('#pageCount').textContent === '13', null, 'the new page');
+    await settled();
+    sameSpot(await spotAt(x, y), kept, 'a page added at the end');
+    const reloaded = pdfLoads;
+
     // Another view mode lays the same document out again at the new width, and a reload of the page keeps the zoom.
     await page.locator('#viewMode').selectOption('separate'); await page.locator('#pdfViewTab').click(); await settled();
     assert.ok(await firstWidth() > fitted * 1.5);
     assert.equal(await press('Control+='), true);   // only the PDF is shown: its tab has the focus
     assert.equal(await label(), '125%');
     await page.locator('#viewMode').selectOption('split'); await settled();
-    assert.equal(pdfLoads, reloads + 2, 'another pane width downloaded the PDF again');
+    assert.equal(pdfLoads, reloaded, 'another pane width downloaded the PDF again');
     await page.reload(); await settled();
     assert.equal(await label(), '125%');
     assert.ok(Math.abs(await firstWidth() / fitted - 1.25) < 0.02);
