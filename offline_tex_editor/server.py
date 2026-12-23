@@ -4,6 +4,7 @@ only; serves on 127.0.0.1 by default.
 
     offline-tex-editor [--root PROJECT_DIR] [--main FILE] [--engine auto] [--port N] [--open]
     offline-tex-editor --root PROJECT_DIR --webdav FOLDER_URL [--webdav-user NAME]
+    offline-tex-editor --mcp [--root PROJECT_DIR] [--no-source-edits]   (started by an AI agent's program)
 
 Compiles with latexmk into <root>/build/<jobname>.pdf with -synctex=1, and -f so a PDF is still produced when there
 are errors.
@@ -35,11 +36,12 @@ import threading
 import time
 import webbrowser
 import zipfile
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, quote, unquote, urlparse, urlsplit
 
-from . import __version__, ai, comments, gitapi, github, grammar, history, latexlog, launcher, project, webdav
+from . import __version__, ai, comments, gitapi, github, grammar, history, latexlog, launcher, mcp, project, webdav
 
 HERE = Path(__file__).resolve().parent
 STATIC = {'static': HERE / 'static', 'vendor': HERE / 'vendor'}
@@ -66,11 +68,13 @@ ALLOWED_HOSTS = {'localhost', '127.0.0.1', '::1'}
 ANY_HOST = False
 settings = {'draft': False, 'only': None}
 compile_lock = threading.Lock()
+proc_lock = threading.Lock()   # cancellation must be able to run while the compiler holds compile_lock
+early_stops = deque(maxlen=64)   # a stop can reach the editor before its compile request
 git_lock = threading.Lock()
 webdav_lock = threading.Lock()
 fs_lock = threading.Lock()
 markup_lock = threading.Lock()
-proc_state = {'proc': None, 'stop': False, 'force_next': False, 'last_sig': None}
+proc_state = {'proc': None, 'token': None, 'stop': False, 'force_next': False, 'last_sig': None}
 last_compile = {}
 ai_manager = ai.Manager()
 project_lock = threading.Lock()
@@ -121,7 +125,7 @@ def configure(root, main=None, jobname=None, host='127.0.0.1', engine='auto', sh
     ALLOWED_HOSTS = {'localhost', '127.0.0.1', '::1', host.lower().strip('[]')}
     ANY_HOST = host in WILDCARD_HOSTS
     settings.update(draft=False, only=None)
-    proc_state.update(proc=None, stop=False, force_next=False, last_sig=None)
+    proc_state.update(proc=None, token=None, stop=False, force_next=False, last_sig=None)
     reset_compile_state()
 
 
@@ -257,12 +261,15 @@ def tex_env():
 def run_latexmk(cmd):
     """(exit code, output, why it ended early: None, 'timeout', 'stopped' or 'missing')."""
     group = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' else {'start_new_session': True}
-    try:
-        proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                encoding='utf-8', errors='replace', env=tex_env(), **group)
-    except FileNotFoundError:
-        return -1, 'latexmk not found on PATH. Install a TeX distribution that includes it (TeX Live does).', 'missing'
-    proc_state['proc'] = proc
+    with proc_lock:
+        if proc_state['stop']:
+            return -1, '', 'stopped'
+        try:
+            proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                    encoding='utf-8', errors='replace', env=tex_env(), **group)
+        except FileNotFoundError:
+            return -1, 'latexmk not found on PATH. Install a TeX distribution that includes it (TeX Live does).', 'missing'
+        proc_state['proc'] = proc
     try:
         try:
             out, _ = proc.communicate(timeout=TIMEOUT)
@@ -272,16 +279,23 @@ def run_latexmk(cmd):
             out, _ = proc.communicate()
             out, why = out + f'\nlatexmk timed out after {TIMEOUT} s (see --timeout)', 'timeout'
     finally:
-        proc_state['proc'] = None
+        with proc_lock:
+            proc_state['proc'] = None
     return proc.returncode, out, why
 
 
-def stop_compile():
-    proc = proc_state['proc']
-    if proc is None:
-        return {'stopped': False}
-    proc_state['stop'] = True
-    kill_tree(proc)
+def stop_compile(token=None):
+    """The page can stop any compile. An agent may only stop the one it requested, even during startup."""
+    with proc_lock:
+        proc = proc_state['proc']
+        if token is not None and token != proc_state['token']:
+            early_stops.append(token)
+            return {'stopped': False}
+        if proc_state['stop'] or (proc is None and token is None):
+            return {'stopped': False}
+        proc_state['stop'] = True
+    if proc is not None:
+        kill_tree(proc)
     return {'stopped': True}
 
 
@@ -323,16 +337,28 @@ def read_logs():
     return errors, warnings
 
 
-def run_compile():
-    with compile_lock:
-        last_compile.update(running=True, started=time.time(), stopped=False)
-        proc_state['stop'] = False
-        t0 = time.time()
-        engine, source = effective_engine()
-        sig = (MAIN, JOB, engine, settings['draft'], settings['only'], SHELL_ESCAPE)
-        force = (proc_state['force_next'] or proc_state['last_sig'] not in (None, sig)
-                 or not (ROOT / 'build' / f'{JOB}.synctex.gz').exists())
-        cmd = latexmk_cmd(engine, force)
+def run_compile(*, wait=True, agent=None):
+    # The initial compile waits for a project switch. HTTP calls get a conflict instead of silently queuing.
+    if not compile_lock.acquire(blocking=wait):
+        raise Conflict({'error': 'a compile is already running'})
+    try:
+        token = compile_token(agent) if agent is not None else None
+        with proc_lock:
+            if token is not None and token in early_stops:
+                raise UserError('compile cancelled')
+            proc_state.update(stop=False, token=token)
+        with project_lock:   # keep the shell escape setting fixed through construction of the command
+            if agent is not None:
+                same_project(agent)
+                if SHELL_ESCAPE:
+                    raise Conflict({'error': 'shell escape is on for this project', 'shell_escape': True})
+            t0 = time.time()
+            engine, source = effective_engine()
+            sig = (MAIN, JOB, engine, settings['draft'], settings['only'], SHELL_ESCAPE)
+            force = (proc_state['force_next'] or proc_state['last_sig'] not in (None, sig)
+                     or not (ROOT / 'build' / f'{JOB}.synctex.gz').exists())
+            cmd = latexmk_cmd(engine, force)
+        last_compile.update(running=True, started=t0, stopped=False)
         try:
             errors, warnings = [], []
             mirror_dirs()
@@ -352,6 +378,10 @@ def run_compile():
                             log_tail='\n'.join(out.splitlines()[-80:]), running=False, stopped=why == 'stopped',
                             engine=engine, engine_source=source, main=MAIN)
         return dict(last_compile)
+    finally:
+        with proc_lock:
+            proc_state['token'] = None
+        compile_lock.release()
 
 
 def pdf_info():
@@ -1221,29 +1251,65 @@ def same_project(b):
 def h_file(q):
     # Return the project and version of the very file we read, even if another tab is switching projects or saving.
     with project_lock, fs_lock:
+        if q.get('root') and q['root'] != str(ROOT):
+            raise Conflict({'error': 'this page shows another project: reload it to see the one that is open now',
+                            'reload': True})
         p = editable(q['path'])
         text, enc, eol = project.read_source(p)
         return {'root': str(ROOT), 'path': q['path'], 'content': text, 'mtime': p.stat().st_mtime,
                 'version': hashlib.sha256(text.encode(enc)).hexdigest(), 'encoding': enc, 'eol': eol}
 
 
-def h_save(b):
+def write_agent_source(p, b):
+    """Open exclusively for creation, or check and update the same existing file for an edit."""
+    raw = project.source_bytes(b['content'], b.get('encoding', 'utf-8'))
+    if b.get('create'):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with p.open('xb') as f:
+                f.write(raw)
+        except FileExistsError:
+            raise UserError(f"{b['path']} already exists") from None
+    else:
+        try:
+            with p.open('r+b') as f:   # never recreate a document renamed or deleted since the read
+                if hashlib.sha256(f.read()).hexdigest() != b['version']:
+                    raise Conflict({'error': 'changed on disk since you opened it'})
+                f.seek(0)
+                f.write(raw)
+                f.truncate()
+        except FileNotFoundError:
+            raise Conflict({'error': 'file moved or deleted since you opened it'}) from None
+    return raw
+
+
+def h_save(b, *, agent=False):
     # Quit can send saves from several tabs at once. Check and write under the same locks so a project switch or
     # a second save cannot intervene. The content version catches writes with identical filesystem timestamps.
     with project_lock, fs_lock:
-        if 'root' in b:   # older clients only send the modification time
+        if b.get('create') and not agent:   # never interpret a create-only request as an unconditional save
+            raise UserError('use the MCP file endpoint to create a file')
+        if agent or 'root' in b:   # older clients only send the modification time
             same_project(b)
         p = editable(b['path'])
-        on_disk = p.stat().st_mtime if p.exists() else None
-        if not b.get('force') and on_disk is not None:
+        if agent:
+            if b.get('create'):
+                fs_target(b['path'])
+            if p.name.lower() in mcp.RUNS_CODE:
+                raise UserError('the agent may not write a latexmk configuration file')
+        elif not b.get('force') and p.exists():
+            on_disk = p.stat().st_mtime
             if ((b.get('mtime') is not None and abs(on_disk - b['mtime']) > 1e-6) or
                     ('version' in b and b['version'] != hashlib.sha256(p.read_bytes()).hexdigest())):
                 raise Conflict({'error': 'changed on disk since you opened it', 'mtime': on_disk})
         rel = rel_of(p)
         record([rel], 'outside')   # a change made outside the editor since the last save is kept as such
-        p.parent.mkdir(parents=True, exist_ok=True)
         try:
-            written = project.write_source(p, b['content'], b.get('encoding', 'utf-8'))
+            if agent:
+                written = write_agent_source(p, b)
+            else:
+                p.parent.mkdir(parents=True, exist_ok=True)
+                written = project.write_source(p, b['content'], b.get('encoding', 'utf-8'))
         except UnicodeEncodeError as e:
             raise UserError(f'cannot save as {b.get("encoding")}: {e.reason}. Remove the characters it cannot hold.')
         record([rel])
@@ -1256,10 +1322,11 @@ def h_status(q):
                 only=settings['only'])
 
 
-def h_compile(b):
-    if compile_lock.locked():
-        raise Conflict({'error': 'a compile is already running'})
-    return run_compile()
+def compile_token(b):
+    token = b.get('token')
+    if not isinstance(token, str) or not 1 <= len(token) <= 64:
+        raise UserError('missing or invalid compile token')
+    return token
 
 
 def h_outline(q):
@@ -1290,13 +1357,9 @@ def h_comments(q):
 
 
 def h_comment_new(b):
-    same_project(b)
     rel = b.get('file')
     if not isinstance(rel, str) or not rel:
         raise UserError('choose the file to comment on')
-    p = editable(rel)
-    if not p.is_file():
-        raise FileNotFoundError(f'{rel} is not in the project')
     anchor = comments.anchor_field(b.get('anchor'))
     text = comments.text_field(b.get('text'), 'the comment', comments.MAX_TEXT)
     author = comment_author(b)
@@ -1304,41 +1367,46 @@ def h_comment_new(b):
     if origin not in comments.ORIGINS:
         raise UserError('a comment is made on the source or on the PDF')
     pdf = comments.pdf_field(b.get('pdf')) if origin == 'pdf' else None
-    with fs_lock:
+    # Under project_lock, as saves are: a project switch cannot come between the check and the write.
+    with project_lock, fs_lock:
+        same_project(b)
+        p = editable(rel)
+        if not p.is_file():
+            raise FileNotFoundError(f'{rel} is not in the project')
         return comments.create(ROOT, rel_of(p), anchor, text, author, safe, origin, pdf)
 
 
 def h_comment_reply(b):
-    same_project(b)
     text = comments.text_field(b.get('text'), 'the reply', comments.MAX_TEXT)
     author = comment_author(b)
-    with fs_lock:
+    with project_lock, fs_lock:
+        same_project(b)
         comments.add(ROOT, b.get('thread'), 'comment', author, safe, text=text)
         return comments.load(ROOT, b['thread'], safe)
 
 
 def h_comment_status(b):
-    same_project(b)
     if not isinstance(b.get('resolved'), bool):
         raise UserError('say whether the thread is resolved')
     author = comment_author(b)
-    with fs_lock:
+    with project_lock, fs_lock:
+        same_project(b)
         comments.add(ROOT, b.get('thread'), 'resolve' if b['resolved'] else 'reopen', author, safe)
         return comments.load(ROOT, b['thread'], safe)
 
 
 def h_comment_anchor(b):
-    same_project(b)
     anchor = comments.anchor_field(b.get('anchor'))
     author = comment_author(b)
-    with fs_lock:
+    with project_lock, fs_lock:
+        same_project(b)
         comments.add(ROOT, b.get('thread'), 'anchor', author, safe, anchor=anchor)
         return comments.load(ROOT, b['thread'], safe)
 
 
 def h_comment_delete(b):
-    same_project(b)
-    with fs_lock:
+    with project_lock, fs_lock:
+        same_project(b)
         return comments.delete(ROOT, b.get('thread'), safe, b.get('comment'))
 
 
@@ -1714,8 +1782,16 @@ POST_ROUTES = {
     '/api/comments/status': h_comment_status,
     '/api/comments/anchor': h_comment_anchor,
     '/api/comments/delete': h_comment_delete,
-    '/api/compile': h_compile,
+    '/api/compile': lambda b: run_compile(wait=False),
     '/api/compile/stop': lambda b: stop_compile(),
+    # Old editors ignore unknown options on the page's routes. A separate path makes them refuse MCP writes
+    # even if the running editor changes between the project check and the operation.
+    '/api/mcp/file': lambda b: h_save(b, agent=True),
+    '/api/mcp/compile': lambda b: run_compile(wait=False, agent=b),
+    '/api/mcp/compile/stop': lambda b: stop_compile(compile_token(b)),
+    '/api/mcp/comments/new': h_comment_new,
+    '/api/mcp/comments/reply': h_comment_reply,
+    '/api/mcp/comments/status': h_comment_status,
     '/api/settings': update_settings,
     '/api/replace': h_replace,
     '/api/fs/new': fs_new,
@@ -2046,8 +2122,20 @@ def main(argv=None):
                          '--root is created if needed')
     ap.add_argument('--webdav-user', metavar='NAME', default='',
                     help='user name for --webdav; the password is asked for, unless it is in ~/.netrc')
+    ap.add_argument('--mcp', action='store_true',
+                    help='let an AI agent (Claude Code, Codex, Cursor, a local model, ...) work on the project open in '
+                         'your running editor: speaks the Model Context Protocol on stdin and stdout, for the agent\'s '
+                         'program to start. With --root, only while the editor has that project open; with --port, '
+                         'the editor on that port')
+    ap.add_argument('--no-source-edits', action='store_true',
+                    help='with --mcp: no editing or creating source files (the agent can still compile, comment and '
+                         'resolve threads)')
     ap.add_argument('--version', action='version', version=f'%(prog)s {__version__}')
     a = ap.parse_args(argv)
+    if a.mcp:   # before anything prints or logs: stdout carries the protocol
+        return mcp.main(a.host, a.port, a.root, a.no_source_edits)
+    if a.no_source_edits:
+        ap.error('--no-source-edits goes with --mcp')
     launcher.log_to_file(always=a.log)   # from a shortcut, there is no terminal to write to
     if a.shortcut:
         try:
