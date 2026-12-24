@@ -1,7 +1,7 @@
 // Optional Playwright test of the links in the PDF: the hand pointer, clicking references to a section, table,
 // figure, equation and citation, the table of contents and a web address, the same after a zoom and a recompile and
-// from the keyboard, and what must keep working on top of a link: selecting text and double-click SyncTeX. Uses a
-// temporary project.
+// from the keyboard, what must keep working on top of a link (selecting text and double-click SyncTeX), and the Back
+// button. Uses a temporary project.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -162,6 +162,39 @@ Another line without any links at all.
     await wait(() => document.querySelector('#pageCount').textContent === '10', null, 'the new PDF');
     await follow(0, [6, 'Far away']);
     await follow(4, [10, 'Donald Knuth']);
+
+    // Back: from one link after another, the last one first, to exactly where the reader was.
+    const back = page.locator('#pdfBack'), near = async (top, what) => {
+      for (let n = 0; n < 40 && Math.abs(await scroll() - top) > 2; n++) await pause();
+      assert.ok(Math.abs(await scroll() - top) <= 2, `${what}: ${await scroll()} instead of ${top}`);
+    };
+    const click = async at => page.mouse.click(at.x, at.y);
+    let steps = 0;   // the links followed so far
+    while (await back.isVisible()) { await back.click(); assert.ok(++steps < 20, 'Back never ends'); }
+    assert.ok(steps > 0);
+    await toStart(1); await page.locator('#pdfWrap').evaluate(w => { w.scrollTop = 37; });
+    await click(await link(0, 1)); await arrived(6, 'Far away'); await back.waitFor();
+    await toStart(2); const second = await scroll();
+    await click(await link(4)); await arrived(10, 'Donald Knuth');
+    await back.click(); await near(second, 'back to the citation'); assert.ok(await back.isVisible());
+    await back.click(); await near(37, 'back to the contents'); await back.waitFor({ state: 'hidden' });
+
+    // The same place after a zoom and a recompile in between.
+    await toStart(); await click(await link(4)); await arrived(10, 'Donald Knuth');
+    await page.locator('#zoomIn').click(); await page.waitForTimeout(500);
+    typeset(SOURCE);
+    await wait(() => document.querySelector('#pageCount').textContent === '9', null, 'the shorter PDF');
+    await back.click(); await page.waitForTimeout(200);
+    const page2 = await page.locator('#pdf .page[data-page="2"]').evaluate(p => p.offsetTop - document.querySelector('#pdfWrap').scrollTop);
+    assert.ok(Math.abs(page2 - 12) <= 3, `page 2 is ${page2} from the top`);
+    await page.locator('#zoomFit').click(); await page.waitForTimeout(400);
+
+    // The button goes away once the reader has scrolled back, and a double-click on it does not open the source.
+    await toStart(); await click(await link(4)); await back.waitFor();
+    await toStart(); await back.waitFor({ state: 'hidden' });
+    await click(await link(4)); await back.waitFor(); asked = 0;
+    await back.dblclick(); await near(await page.locator('#pdf .page[data-page="2"]').evaluate(p => p.offsetTop - 12), 'back by double-click');
+    await page.waitForTimeout(200); assert.equal(asked, 0);
 
     // Pages far away lose their links with their image, and there is one set on a page at most.
     assert.ok(await page.evaluate(() => [...document.querySelectorAll('#pdf .page')].every(p => p.querySelectorAll('.pdfLinks').length <= 1)));

@@ -1,6 +1,6 @@
 // The PDF preview: rendering with a text layer, find in PDF, SyncTeX both ways, page number, zoom, splitters.
 import * as pdfjsLib from '../vendor/pdfjs/pdf.min.mjs';
-import { $, el, app, state, store, api, setStatus, debounce } from './util.js';
+import { $, el, icon, app, state, store, api, setStatus, debounce } from './util.js';
 import { normalize, indexText, findAll, matchSpans } from './textindex.js';
 import { pageLines, referencesPage } from './submitcheck.js';
 
@@ -219,6 +219,7 @@ export function resetPdf() {
   view?.doc.destroy(); view = null; pdf.mtime = null;
   $('pdf').replaceChildren(el('div', { id: 'pdfEmpty' }, 'No PDF yet.'));
   $('pageCount').textContent = '–'; $('pageNum').value = '–';
+  places.length = 0; backBtn.hidden = true;
 }
 
 // First page of a PDF file, for the file preview.
@@ -418,7 +419,7 @@ function updatePageNum() {
   $('pageNum').value = cur;
 }
 let pageT, lastScroll = 0;
-$('pdfWrap').addEventListener('scroll', () => { lastScroll = performance.now(); if (!pageT) pageT = requestAnimationFrame(() => { pageT = 0; updatePageNum(); if (view) drawNear(view); }); });
+$('pdfWrap').addEventListener('scroll', () => { lastScroll = performance.now(); if (!pageT) pageT = requestAnimationFrame(() => { pageT = 0; updatePageNum(); updateBack(); if (view) drawNear(view); }); });
 
 // The first and last page in view, or in view once the pane is scrolled to top.
 function inView(v, top = $('pdfWrap').scrollTop) {
@@ -548,13 +549,31 @@ async function goToDest(dest) {
     const div = view?.els[i]; if (!div) return;
     // [page, how, …]: a place on the page, or (with no height given) the page itself
     const at = { XYZ: [to[2], to[3]], FitH: [null, to[2]], FitBH: [null, to[2]], FitR: [to[2], to[5]] }[to[1]?.name] || [];
-    if (!Number.isFinite(at[1])) { $('pdfWrap').scrollTop = div.offsetTop - GAP; return; }
+    places.push(spotAt(view, $('pdfWrap').clientWidth / 2, 0));
+    if (!Number.isFinite(at[1])) { $('pdfWrap').scrollTop = div.offsetTop - GAP; return updateBack(); }
     const [x, y] = view.pages[i].getViewport({ scale: view.scales[i] }).convertToViewportPoint(at[0] || 0, at[1]);
     showLine(div, Math.max(0, y));
     const wrap = $('pdfWrap'), left = div.offsetLeft + x;   // zoomed in: across to it too
     if (left < wrap.scrollLeft || left > wrap.scrollLeft + wrap.clientWidth * .7) wrap.scrollLeft = left - 3 * GAP;
+    updateBack();
   } catch { setStatus('the PDF has just changed: click the link again', 'err'); }
 }
+// Back to where links were followed from, the last one first.
+const places = [];   // the spots that were at the top of the pane
+const backBtn = el('button', { id: 'pdfBack', hidden: true, title: 'Go back to where you followed the link' }, icon('chevron'), 'Back');
+$('pdfPane').append(backBtn);
+// A place that is still in view, or that the reader has scrolled back to, needs no button.
+function updateBack() {
+  if (!view || $('pdfPane').hidden) return;
+  const { scrollTop, clientHeight } = $('pdfWrap');
+  while (places.length && Math.abs(topOf(view, places[places.length - 1]) - scrollTop) < clientHeight / 2) places.pop();
+  backBtn.hidden = !places.length;
+}
+backBtn.onclick = () => {
+  followed = performance.now();   // the second click of a double-click can land on the PDF
+  goToSpot(view, places.pop(), $('pdfWrap').clientWidth / 2, 0);
+  updateBack();
+};
 function linkAt(ev) {
   const page = ev.target.closest('.page'); if (!page || ev.target.closest('button')) return null;
   return [...page.querySelectorAll('.pdfLinks a')].find(a => {

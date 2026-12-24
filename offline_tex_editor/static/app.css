@@ -410,6 +410,10 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
 .pdfLinks a { position: absolute; z-index: 3; pointer-events: none; border-radius: 2px; }
 .pdfLinks a:focus-visible { outline: 2px solid var(--info); outline-offset: 1px; }
 #pdf.onLink, #pdf.onLink .textLayer :is(span, br) { cursor: pointer; }
+#pdfBack { position: absolute; left: 14px; bottom: 14px; z-index: 5; display: inline-flex; align-items: center; gap: 4px;
+           padding: 5px 12px 5px 8px; box-shadow: var(--shadow); }
+#pdfBack[hidden] { display: none; }
+#pdfBack .ic { width: 15px; height: 15px; transform: rotate(180deg); }
 
 /* log */
 footer { background: var(--panel); border-top: 1px solid var(--line); max-height: 36vh; display: flex; flex-direction: column; }
