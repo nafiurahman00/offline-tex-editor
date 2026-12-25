@@ -98,11 +98,11 @@ header .chk { min-height: 34px; white-space: nowrap; }
 .openProject:hover { border-color: var(--accent); color: var(--accent); }
 button.square, header button.square, #viewBar button.square { width: 34px; padding: 0; }
 #compileBtn { min-width: 128px; }
-#mainDoc { font-family: ui-monospace, monospace; font-size: var(--fs-s); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; min-width: 0; max-width: 220px; }
+#mainDoc { font-family: ui-monospace, monospace; font-size: var(--fs-s); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 220px; min-width: 0; max-width: max-content; }
 #pageNav { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #pageNum { width: 3.4em; height: 34px; padding: 3px 4px; text-align: center; background: var(--panel); }
-/* takes the room that is left, so that a long message never pushes the buttons to another row */
-#status { flex: 1 1 0; min-width: 0; padding: 0 4px; text-align: right; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Share tight spaces with the file name, so a long name cannot hide a save error. */
+#status { flex: 1 1 14em; min-width: 0; padding: 0 4px; text-align: right; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #status.ok { color: var(--ok); } #status.err { color: var(--err); } #status.run { color: var(--warn); }
 #status:is(.ok, .err, .run)::before { content: ""; display: inline-block; width: .6em; height: .6em; margin-right: .5em; border-radius: 50%; background: currentColor; }
 #status.run::before { width: .8em; height: .8em; vertical-align: -.1em; background: none; border: 2px solid currentColor; border-right-color: transparent;
@@ -120,7 +120,8 @@ button.square, header button.square, #viewBar button.square { width: 34px; paddi
   #viewBar .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   #viewBar :is(button, a):has(.lbl) { position: relative; width: 34px; padding: 0; }
 }
-@media (max-width: 640px) { header { flex-wrap: wrap; } #status { flex-basis: 120px; } }
+@container header (max-width: 46em) { header .logo, #stopBtn .ic, #compileBtn .ic { display: none; } }
+@media (max-width: 740px) { header { flex-wrap: wrap; } #status { flex-basis: 120px; } }
 
 /* icons (the <symbol>s at the top of index.html) */
 .ic { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round;
@@ -170,8 +171,8 @@ main { display: grid; grid-template-columns: var(--side-width, 310px) 6px minmax
                         font: 700 11px/14px system-ui, sans-serif; text-align: center; font-variant-numeric: tabular-nums; }
 #davBadge:not(:empty) { position: absolute; top: 5px; left: 42px; width: 11px; height: 11px; border-radius: 50%;
                         background: var(--warn); border: 2px solid var(--bg); font-size: 0; }
-.pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; flex: 1; padding: 0 12px 12px; gap: 9px; }
-.pane > .scroll { overflow: auto; flex: 1; min-height: 0; margin: 0 -12px; scrollbar-width: thin; }
+.pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; flex: 1; padding: 0 12px 12px; gap: 9px; overflow: auto; }
+.pane > .scroll { overflow: auto; flex: 1; min-height: 80px; margin: 0 -12px; scrollbar-width: thin; }
 .paneHead { display: flex; align-items: center; gap: 2px; min-height: 46px; margin: 0 -4px -2px 0; }
 .paneHead h2 { flex: 1; margin: 0; font-size: calc(var(--fs) + 1px); font-weight: 650; letter-spacing: .01em; }
 /* project downloads */
@@ -502,6 +503,8 @@ footer .bar b.w { color: var(--warn); background: color-mix(in srgb, var(--warn)
   #workPanes { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
   #workspace[data-view="separate"] #workPanes { grid-template-rows: minmax(0, 1fr); }
   #side { flex-direction: column; border-bottom: 1px solid var(--line); }
+  /* Scroll the whole panel here. The controls alone can fill its height. */
+  .pane > .scroll { flex: 1 0 auto; min-height: 0; }
   /* the rail as a row above its panel */
   #sideTabs { container: none; flex-direction: row; width: 100%; padding: 3px 6px; border-right: 0; border-bottom: 1px solid var(--line); overflow: auto hidden; }
   #sideTabs button { flex: 1 0 60px; height: 50px; }

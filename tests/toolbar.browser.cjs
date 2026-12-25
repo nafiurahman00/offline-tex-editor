@@ -68,6 +68,7 @@ const GOOD = ['\\documentclass{article}', '% a comment', '\\begin{document}', '\
     await page.evaluate(() => {
       document.documentElement.dataset.text = 'larger';
       document.querySelector('#stopBtn').hidden = false;
+      document.querySelector('#compileLabel').textContent = 'Compiling…';
       document.querySelector('#mainDoc').textContent = 'chapters/a-rather-long-name-for-the-main-document.tex';
       document.querySelector('#status').textContent = 'main.tex not saved: '.repeat(12);
     });
@@ -75,8 +76,18 @@ const GOOD = ['\\documentclass{article}', '% a comment', '\\begin{document}', '\
       await page.setViewportSize({ width, height: 800 });
       const [height, over] = await page.locator('header').evaluate(h => [h.offsetHeight, h.scrollWidth - h.clientWidth]);
       assert.ok(height < 60 && over <= 0, `at ${width}px: ${height}px high, ${over}px too wide`);
+      assert.ok((await box('#status')).width > 50, `status hidden at ${width}px`);
       for (const id of ['#stopBtn', '#compileBtn', '#toolsBtn']) assert.ok(await reachable(id), `${id} at ${width}px`);
     }
+    // At 800px the side tabs sit above a short panel. Its controls must leave the results within reach.
+    await page.locator('[data-tab="search"]').click();
+    await page.locator('#searchInput').fill('Hello');
+    await page.locator('#searchResults .sm').scrollIntoViewIfNeeded();
+    assert.ok(await reachable('#searchResults .sm'));
+    await page.locator('[data-tab="review"]').click();
+    await page.locator('#reviewList').scrollIntoViewIfNeeded();
+    assert.ok(await reachable('#reviewList'));
+    await page.locator('[data-tab="files"]').click();
     await page.reload(); await ready();
 
     // The side bar's icons: named, not on top of each other, in a row above the panel on a narrow window.
