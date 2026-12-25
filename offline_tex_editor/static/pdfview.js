@@ -488,7 +488,7 @@ $('pageNum').addEventListener('blur', updatePageNum);
 // ---------- SyncTeX: PDF -> source (double-click), source -> PDF (button / Ctrl+J) ----------
 $('pdf').addEventListener('dblclick', async ev => {
   const div = ev.target.closest('.page'); if (!div || !view) return;
-  if (performance.now() - followed < 600) return;   // its first click followed a link: this spot is another one
+  if (followedLink) return;   // the first click of this double-click already followed a link
   window.getSelection().removeAllRanges();   // the double-click also selected a word in the text layer
   const i = +div.dataset.page, rect = div.getBoundingClientRect(), s = view.scales[i - 1];
   const x = (ev.clientX - rect.left) / s, y = (ev.clientY - rect.top) / s;
@@ -518,7 +518,7 @@ function showLine(div, top) {
 // The link elements on a page take no mouse events, since they would be in the way of selecting text that starts or
 // ends at a citation (to comment on it, say). They are there for the keyboard and screen readers; for the mouse, the
 // link at the pointer is looked up.
-let followed = -Infinity;   // when a link was last followed
+let followedLink = false;
 function pageLinks(v, i) {
   if (!v.links.has(i)) v.links.set(i, v.pages[i].getAnnotations().then(all =>
     all.filter(a => a.subtype === 'Link' && (a.url || a.dest))));   // url: only http(s), mailto and the like
@@ -545,7 +545,8 @@ async function goToDest(dest) {
     const doc = view.doc, to = typeof dest === 'string' ? await doc.getDestination(dest) : dest;
     if (!to) return setStatus('this link leads nowhere in the PDF', 'err');
     const i = Number.isInteger(to[0]) ? to[0] : await doc.getPageIndex(to[0]);
-    const div = view?.els[i]; if (!div) return;
+    if (view?.doc !== doc) return;   // another PDF arrived during the lookup
+    const div = view.els[i]; if (!div) return;
     // [page, how, …]: a place on the page, or (with no height given) the page itself
     const at = { XYZ: [to[2], to[3]], FitH: [null, to[2]], FitBH: [null, to[2]], FitR: [to[2], to[5]] }[to[1]?.name] || [];
     if (!Number.isFinite(at[1])) { $('pdfWrap').scrollTop = div.offsetTop - GAP; return; }
@@ -572,9 +573,10 @@ $('pdf').addEventListener('mousemove', ev => hover(ev.buttons ? null : linkAt(ev
 $('pdf').addEventListener('mouseleave', () => hover(null));
 $('pdf').addEventListener('click', ev => {
   if (ev.target.closest('.pdfLinks')) return;   // the link itself, clicked below or with the keyboard
-  if (ev.detail > 1 || !window.getSelection().isCollapsed) return;   // a double-click, or text was selected
-  const a = linkAt(ev);
-  if (a) { followed = performance.now(); a.click(); }
+  if (ev.detail > 1) return;   // keep the first click's decision until dblclick
+  const a = window.getSelection().isCollapsed && linkAt(ev);
+  followedLink = !!a;
+  if (a) a.click();
 });
 
 // ---------- splitters ----------

@@ -143,6 +143,8 @@ Another line without any links at all.
     // Double-click still goes to the source beside a link; on one, it follows the link and leaves the source alone.
     await page.evaluate(() => getSelection().removeAllRanges());
     let asked = 0; page.on('request', r => { if (r.url().includes('/api/synctex/edit')) asked++; });
+    // A new double-click can start immediately after following another link.
+    await follow(0, TARGETS[0]); await toStart();
     const plain = await words(2, 'without any'); await page.mouse.dblclick(plain.x, plain.y);
     await wait(async () => (await import('/static/editor.js')).cm.getCursor().line > 7, null, 'the source line');
     assert.equal(asked, 1);
@@ -154,7 +156,8 @@ Another line without any links at all.
     for (let n = 0; n < 3; n++) await page.locator('#zoomIn').click();
     await page.waitForTimeout(400); await follow(1, TARGETS[1]);
     await page.locator('#zoomFit').click(); await page.waitForTimeout(400); await toStart();
-    await page.locator('#pdf .page[data-page="2"] .pdfLinks a').nth(2).focus(); await page.keyboard.press('Enter');
+    await page.locator('#pdf .page[data-page="2"] .pdfLinks a').nth(1).focus();
+    await page.keyboard.press('Tab'); await page.keyboard.press('Enter');
     await arrived(...TARGETS[2]);
 
     // After a recompile the links are those of the new PDF: the section is a page further.
